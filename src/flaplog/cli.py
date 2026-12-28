@@ -62,6 +62,11 @@ def load_history(paths):
     return records
 
 
+def warn(text):
+    """One line on stderr. In a workflow, a line that starts with :: is a command to GitHub, and so is ##[ anywhere in it."""
+    print("warning: " + " ".join(text.split()).replace("#[", "# ["), file=sys.stderr)
+
+
 def ingest(patterns, out, commit, run, env):
     """Append the results in all matching reports to the open file `out`; return (results, files read)."""
     results = read = 0
@@ -70,7 +75,7 @@ def ingest(patterns, out, commit, run, env):
         try:
             records = list(read_junit(path, commit, run, env))
         except (OSError, ET.ParseError, ValueError, LookupError) as e:  # cut off when the tests crashed, odd encoding
-            print(" ".join(f"warning: {path}: {e}".split()), file=sys.stderr)  # a line of its own could be a command to GitHub
+            warn(f"{path}: {e}")
             continue
         out.writelines(json.dumps(rec) + "\n" for rec in records)
         results += len(records)
@@ -249,7 +254,7 @@ def run(args):
             print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}", file=sys.stderr)
             return 1
         for p in problems:
-            print(f"warning: {p}", file=sys.stderr)
+            warn(p)
         print(f"{args.out}: {written} run file(s) written from {looked} run(s)"
               + (f", {len(problems)} problem(s)" if problems else ""))
         return 1 if problems else 0

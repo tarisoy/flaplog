@@ -7,12 +7,13 @@ import re
 import time
 import urllib.error
 import urllib.request
-import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
 from flaplog.junit import read_junit
+
+MAX_XML = 200 * 2**20  # bytes of one report: a zip file of 1 MB can hold 1 GB
 
 
 def safe(label):
@@ -108,11 +109,13 @@ def backfill(api, repo, token, out, artifact_pattern=r"junit|test", env=None,
                 for name in sorted(archive.namelist()):
                     if name.lower().endswith(".xml"):
                         try:
+                            if (size := archive.getinfo(name).file_size) > MAX_XML:
+                                raise ValueError(f"too large ({size:,} bytes)")
                             with archive.open(name) as f:
                                 records += read_junit(f, run["head_sha"], run_id, label)
-                        except (ET.ParseError, ValueError, LookupError) as e:
+                        except Exception as e:  # cut off, damaged, with a password, ...: the others still count
                             problems.append(f"run {run['id']} artifact {art['name']}, {name}: {e}")
-            except (urllib.error.URLError, OSError, zipfile.BadZipFile) as e:
+            except (urllib.error.URLError, OSError, http.client.HTTPException, zipfile.BadZipFile) as e:
                 problems.append(f"run {run['id']} artifact {art['name']}: {getattr(e, 'reason', e)}")
                 continue
             if records:
