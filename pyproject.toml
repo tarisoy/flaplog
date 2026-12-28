@@ -1,11 +1,11 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "flaplog"
 dynamic = ["version"]
-description = "Find flaky tests in CI history with statistics, not guesswork"
+description = "Find flaky tests and CI jobs in CI history, with evidence and confidence intervals"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"

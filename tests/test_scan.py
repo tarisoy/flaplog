@@ -1,11 +1,13 @@
 import json
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from flaplog.cli import main
+from flaplog import scan as scanning
 from flaplog.scan import flakes
 
 
@@ -47,7 +49,7 @@ def github(monkeypatch):
                 until = query.get("created", "<=9999").removeprefix("<=")
                 listed = [r for r in state["runs"] if r["created_at"] <= until][:1000]  # as GitHub does
                 payload = {"workflow_runs": listed[first:first + size]}
-            data = json.dumps(payload).encode()
+            data = json.dumps({"message": state["message"]} if "message" in state else payload).encode()
             self.send_response(state["hiccups"].pop() if state["hiccups"] else status)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -68,12 +70,18 @@ def github(monkeypatch):
     server.shutdown()
 
 
+def test_runs_with_names_of_their_own_belong_to_one_workflow(github, capsys):
+    github["runs"] = [{**run(n, 3 if n == 7 else 1, name=f"change {n}"), "workflow_id": 1, "path": ".github/workflows/ci.yml"} for n in range(7, 27)]
+    assert main(["scan", "o/r"]) == 0
+    assert "| `.github/workflows/ci.yml / test \\| linux` | 1 of 20 |" in capsys.readouterr().out
+
+
 def test_scan(github, capsys):
     assert main(["scan", "o/r"]) == 0
     out = capsys.readouterr().out
     assert "105 completed runs from" in out and "3 of them were run again" in out
     assert "In **1 run(s)** (1.0%" in out
-    assert "ran for **20 min**; from the first failure to the pass took 3 h 0 min" in out
+    assert "ran for **20 min**; the pass came 3 h 0 min after the first failure" in out
     row, = [line for line in out.splitlines() if line.startswith("| `")]
     # the cancelled run could not show a flake, so it is not counted
     assert row.startswith(r"| `CI / test \| linux` | 1 of 104 | 0.2%–5.2% | 20 min | `pytest` (2×) | [log](https://github.com/o/r/job/test | linux-2)")
@@ -138,11 +146,16 @@ def test_nothing_found(github, capsys):
     assert "No completed GitHub Actions runs" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("status, hint", [(404, "private"), (403, "rate limit"), (401, "token is not valid")])
-def test_errors_say_what_to_do(github, capsys, status, hint):
-    github["status"] = status
-    assert main(["scan", "o/r"]) == 1
-    assert hint in capsys.readouterr().err
+@pytest.mark.parametrize("command", [["scan", "o/r"], ["backfill", "--repo", "o/r", "--branch", "main", "--out", "x"]])
+@pytest.mark.parametrize("status, message, hint", [
+    (404, "Not Found", "private"), (401, "Bad credentials", "the token is not valid"), (403, "API rate limit exceeded for 127.0.0.1.", "wait an hour")])
+def test_errors_say_what_to_do(github, capsys, command, status, message, hint):
+    github.update(status=status, message=message)
+    assert main(command) == 1
+    err = capsys.readouterr().err
+    assert message in err and hint in err
+    github["message"] = "Resource not accessible by integration"  # not every refusal is a rate limit
+    assert main(command) == 1 and "hour" not in capsys.readouterr().err
 
 
 def test_more_than_a_thousand_runs(github, capsys):
@@ -170,3 +183,15 @@ def test_two_jobs_with_one_name_prove_nothing():
     # only another job was run again in attempt 2, so GitHub repeats the old result: one failure, not two
     (failed, _), = flakes([job("a", 1, "failure", 1), job("a", 2, "failure", 1), job("a", 3, "success", 2)])
     assert len(failed) == 1
+
+
+def test_rate_limit_keeps_what_was_read(monkeypatch):
+    def answer(api, repo, token, run_id):
+        if run_id == 1:
+            return [job("t", 1, "failure", 1), job("t", 2, "success", 2)]
+        raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(scanning, "_jobs", answer)
+    monkeypatch.setattr(scanning, "_runs", lambda *a: [run(1, 2), run(2, 2), run(3, 2)])
+    result = scanning.scan("api", "o/r", None)
+    assert (result.flaked, result.unread, result.limited) == (1, 2, True)
+    assert "rate limit reached" in scanning.markdown(result)

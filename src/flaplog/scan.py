@@ -46,6 +46,7 @@ class Scan:
     unread: int = 0           # of those, runs whose jobs GitHub could not deliver
     flaked: int = 0           # runs with at least one flaked job
     lost: timedelta = timedelta()
+    limited: bool = False     # GitHub's rate limit was reached before all of them were read
     waited: list = field(default_factory=list)  # per flaked run: from the first failure to the pass
     jobs: list = field(default_factory=list)
 
@@ -131,8 +132,13 @@ def flakes(jobs):
                 break
 
 
-def _workflow(run):
-    return run["name"] or run.get("path") or "(no name)"  # GitHub allows null here
+def _workflows(runs):
+    """run id -> its workflow. With `run-name:` in the workflow every run has a name of its own; then the path tells them apart."""
+    names = defaultdict(set)
+    for r in runs:
+        names[r.get("workflow_id")].add(r["name"])
+    return {r["id"]: r["name"] if r["name"] and (len(names[r.get("workflow_id")]) == 1 or not r.get("path"))
+            else r.get("path") or "(no name)" for r in runs}  # GitHub allows null as a name
 
 
 def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: None):
@@ -145,17 +151,22 @@ def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: Non
         dates = sorted(r["created_at"][:10] for r in runs)
         result.first, result.last = dates[0], dates[-1]
     # skipped, cancelled and never started runs could not show a flake
-    per_workflow = Counter(_workflow(r) for r in runs if r["conclusion"] in ("success", *FAILED))
+    workflow = _workflows(runs)
+    per_workflow = Counter(workflow[r["id"]] for r in runs if r["conclusion"] in ("success", *FAILED))
     found = {}
     for run in runs:
         if run["run_attempt"] < 2:
             continue
         result.rerun += 1
         # a run whose jobs passed before and that was run again counts only if a job failed first
+        if result.limited:
+            result.unread += 1
+            continue
         try:
             flaked = list(flakes(_jobs(api, repo, token, run["id"])))
         except urllib.error.HTTPError as e:
-            if e.code < 500:
+            result.limited = e.code in (403, 429) and result.rerun - result.unread > 1  # keep what was read
+            if e.code < 500 and not result.limited:
                 raise
             result.unread, error = result.unread + 1, e
             continue
@@ -164,7 +175,7 @@ def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: Non
         result.flaked += 1
         waits = []
         for failed, passed in flaked:
-            key = (_workflow(run), failed[0]["name"])
+            key = (workflow[run["id"]], failed[0]["name"])
             job = found.setdefault(key, Job(*key, per_workflow[key[0]]))
             job.flaked += 1
             for attempt in failed:
@@ -205,7 +216,8 @@ def markdown(s):
         lines += [f"This is a busy repository: these runs cover {days} day(s). For a longer period use a larger `--max-runs` "
                   "(100 runs cost one API request; without a token GitHub allows 60 an hour).", ""]
     if s.unread:
-        lines += [f"GitHub could not deliver the jobs of {s.unread} of the {s.rerun} runs that were run again; they are not counted below.", ""]
+        why = " (rate limit reached: wait an hour or set `FLAPLOG_TOKEN`)" if s.limited else ""
+        lines += [f"GitHub could not deliver the jobs of {s.unread} of the {s.rerun} runs that were run again; they are not counted below{why}.", ""]
     if not s.flaked:
         return "\n".join(lines + ["No job failed and then passed on the same commit. Failures that nobody re-ran are not visible here."]) + "\n"
     lo, hi = wilson(s.flaked, s.runs)
@@ -213,7 +225,7 @@ def markdown(s):
     lines += [f"In **{s.flaked} run(s)** ({s.flaked / s.runs:.1%}, 95% CI {lo:.1%}–{hi:.1%}) a job failed and then passed on the same commit; "
               "the code alone did not cause those failures.", ""]
     lines += [f"The failed attempts ran for **{_duration(s.lost)}**" + (
-        f"; from the first failure to the pass took {_duration(wait[len(wait) // 2])} (median)." if wait else "."), ""]
+        f"; the pass came {_duration(wait[len(wait) // 2])} after the first failure (median)." if wait else "."), ""]
     lines += ["| Job | Flaked in runs | 95% CI | Failed run time | Failing step | Newest |", "|---|---:|---:|---:|---|---|"]
     for j in s.jobs[:MAX_ROWS]:
         lo, hi = wilson(j.flaked, j.runs)

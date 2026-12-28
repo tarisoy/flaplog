@@ -7,6 +7,15 @@
 # Keep to bash 3.2 (macOS runners): no globstar, no expansion of empty arrays.
 set -euo pipefail
 
+# "yes" would be taken for no, and nobody would notice that the gate is not there
+for input in FS_FAIL_ON_FLAKY FS_COMPARE FS_FAIL_ON_DROP FS_COMMENT FS_RECORD; do
+  case "$input=${!input:-}" in
+    *=|*=true|*=false|FS_RECORD=auto) ;;
+    *) echo "::error::flaplog: input $(echo "${input#FS_}" | tr 'A-Z_' 'a-z-') is '${!input}'; write true or false"
+       exit 1 ;;
+  esac
+done
+
 # flaplog needs nothing but Python, so run it from the action's own files instead of installing it
 python=""
 for candidate in python3 python; do  # on Windows, python3 can be a stub that only opens the store
@@ -20,11 +29,14 @@ if [ -z "$python" ]; then
   exit 1
 fi
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../src" && pwd)"
-flaplog() { PYTHONPATH="$src" "$python" -m flaplog.cli "$@"; }
+# -I: Python must not look for modules in the working directory. The reports can come from the artifact of a stranger's
+# pull request, and a json.py next to them would run here, with the token.
+py() { "$python" -I -c "import sys; sys.path.insert(0, sys.argv.pop(1)); $1" "$src" "${@:2}"; }
+flaplog() { py 'from flaplog.cli import main; sys.exit(main())' "$@"; }
 
 run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 label="${FS_ENV:-default}"
-safe_label=$(PYTHONPATH="$src" "$python" -c 'import sys; from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
+safe_label=$(py 'from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
 remote="${FS_REMOTE:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}.git}"
 work="${RUNNER_TEMP}/flaplog-data"
 current="${RUNNER_TEMP}/flaplog-current.jsonl"
@@ -37,20 +49,29 @@ if [ -n "${FS_TOKEN:-}" ]; then
   export GIT_CONFIG_VALUE_0
 fi
 
+# In workflow_run, issue_comment, pull_request_target, ... GitHub names the newest commit of the default branch, even if
+# the results are those of a stranger's pull request. They must not become proof about that commit.
+case "$event" in
+  push|pull_request|merge_group|schedule|workflow_dispatch) ;;
+  *) GITHUB_SHA="$event-$run" ;;
+esac
+
 case "${FS_RECORD:-auto}" in
   true) record=true ;;
   false) record=false ;;
   # Unmerged code should not shape the history: a test that is broken for a while on a feature
   # branch would look like a flake between two passes on main. Pull requests often cannot push anyway.
-  *) if [[ "$event" == pull_request* ]]; then record=false
+  *) if [[ "$event" == pull_request* ]] || [ "$GITHUB_SHA" = "$event-$run" ]; then record=false
      elif [ -n "${FS_DEFAULT_BRANCH:-}" ] && [ "${GITHUB_REF_NAME:-}" != "$FS_DEFAULT_BRANCH" ]; then record=false
      else record=true; fi ;;
 esac
 
+unread="${RUNNER_TEMP}/flaplog-unread.log"
 rm -f "$current"
 set -f  # split the patterns into words, but let flaplog expand them
 # shellcheck disable=SC2086
-if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run "$run" --env="${FS_ENV:-}"; then
+if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run "$run" --env="${FS_ENV:-}" 2> "$unread"; then
+  cat "$unread" >&2
   if [ "${FS_FAIL_ON_DROP:-false}" = "true" ]; then  # e.g. the test process crashed: not a pass
     echo "::error::flaplog: no JUnit files match '$FS_JUNIT', so pass rates cannot be compared"
     exit 1
@@ -59,11 +80,20 @@ if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run 
   exit 0
 fi
 set +f
+cat "$unread" >&2
+if grep -q '^warning: ' "$unread"; then  # e.g. the test process died while it wrote the report: nobody knows what failed
+  if [ "${FS_FAIL_ON_DROP:-false}" = "true" ]; then
+    echo "::error::flaplog: a JUnit file cannot be read (see the log), so pass rates cannot be compared"
+    exit 1
+  fi
+  echo "::warning::flaplog: a JUnit file cannot be read (see the log), so its results are missing"
+fi
 
 fetch() {
   rm -rf "$work"
   local status=0
-  git ls-remote --exit-code "$remote" "refs/heads/$FS_BRANCH" >/dev/null || status=$?
+  # not in the working directory: a .git/config that came with the reports could send the token to another server
+  git -C "$RUNNER_TEMP" ls-remote --exit-code "$remote" "refs/heads/$FS_BRANCH" >/dev/null || status=$?
   if [ "$status" -eq 0 ]; then
     git clone --quiet --depth 1 --branch "$FS_BRANCH" "$remote" "$work" || return 1
   elif [ "$status" -eq 2 ]; then  # the branch does not exist yet
@@ -143,7 +173,14 @@ if [ "${FS_COMPARE:-false}" = "true" ] || [ "${FS_FAIL_ON_DROP:-false}" = "true"
   flaplog compare --history "$work/history" --current "$current" --fail-on-drop > "$report" || dropped=true
   echo >> "$report"
 fi
-flaplog analyze "${sources[@]}" >> "$report"
+if ! flaplog analyze "${sources[@]}" >> "$report"; then  # one odd line on the data branch must not turn every build red
+  if [ "${FS_FAIL_ON_DROP:-false}" = "true" ] || [ "${FS_FAIL_ON_FLAKY:-false}" = "true" ]; then
+    echo "::error::flaplog: the history on branch $FS_BRANCH cannot be read (see the log)"
+    exit 1
+  fi
+  echo "::warning::flaplog: the history on branch $FS_BRANCH cannot be read (see the log), so no report"
+  exit 0
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$report" >> "$GITHUB_STEP_SUMMARY"
 fi
@@ -154,7 +191,8 @@ if [ "${FS_COMMENT:-false}" = "true" ] && [[ "$event" == pull_request* ]]; then
   # shellcheck disable=SC2086
   if ! FLAPLOG_TOKEN="${FS_TOKEN:-}" flaplog pr-comment --history "$work/history" --current "$current" --post $comment_compare \
       > "${RUNNER_TEMP}/flaplog-comment.md"; then
-    echo "::warning::flaplog: could not post the PR comment (needs pull-requests: write)"
+    echo "::warning::flaplog: the comment is in the job summary, because it could not be posted (it needs pull-requests: write, which pull requests from forks do not get)"
+    if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "${RUNNER_TEMP}/flaplog-comment.md" >> "$GITHUB_STEP_SUMMARY"; fi
   fi
 fi
 
@@ -165,7 +203,7 @@ fi
 
 if [ "${FS_FAIL_ON_FLAKY:-false}" = "true" ]; then
   if ! flaplog analyze "${sources[@]}" --fail-on-flaky > /dev/null; then
-    echo "::error::flaplog: there are flaky tests (see the job summary)"
+    echo "::error::flaplog: at least one test is proven flaky (see the job summary)"
     exit 1
   fi
 fi

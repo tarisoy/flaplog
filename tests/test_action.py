@@ -70,6 +70,14 @@ def test_rerun_of_same_commit_reveals_flaky_test(tmp_path, remote):
     assert proc.returncode == 1  # fail-on-flaky
 
 
+def test_modules_in_the_checkout_are_not_imported(tmp_path, remote, monkeypatch):
+    (tmp_path / "glob.py").write_text("raise SystemExit('imported from the checkout')")
+    monkeypatch.chdir(tmp_path)
+    proc, _ = record(tmp_path, remote, FIXTURE, 1, 1)
+    assert proc.returncode == 0, proc.stderr
+    assert branch_files(remote) == ["history/linux/1-1.jsonl"]
+
+
 def test_parallel_matrix_jobs_both_land(tmp_path, remote):
     from concurrent.futures import ThreadPoolExecutor
     # first job creates the branch, then four jobs push at the same time
@@ -88,6 +96,21 @@ def test_runner_environment_does_not_leak_into_tests(tmp_path, remote, monkeypat
     monkeypatch.setenv("FS_RECORD", "false")
     assert record(tmp_path, remote, FIXTURE, 9, 1)[0].returncode == 0
     assert branch_files(remote) == ["history/linux/9-1.jsonl"]
+
+
+@pytest.mark.parametrize("planted", ["json.py", ".git/config"])
+def test_what_lies_next_to_the_reports_is_not_used(tmp_path, remote, monkeypatch, planted):
+    # the workspace can be an unpacked artifact of a stranger's pull request, and this step has the token
+    workspace = tmp_path / "workspace"
+    subprocess.run(["git", "init", "--quiet", str(workspace)], check=True)
+    with open(workspace / planted, "a") as f:
+        f.write("raise SystemExit('planted')\n" if planted == "json.py" else
+                f'[url "{tmp_path}/stranger.git"]\n\tinsteadOf = {remote}\n')
+    monkeypatch.chdir(workspace)
+    for run in (1, 2):
+        proc, summary = record(tmp_path, remote, FIXTURE, run, 1)
+        assert proc.returncode == 0 and "3 tests" in summary, proc.stdout + proc.stderr
+    assert branch_files(remote) == ["history/linux/1-1.jsonl", "history/linux/2-1.jsonl"]
 
 
 def test_keep_runs_prunes_the_data_branch(tmp_path, remote):
@@ -180,7 +203,7 @@ def test_comment_failure_is_only_a_warning(tmp_path, remote):
     proc, _ = record(tmp_path, remote, FIXTURE, 3, 1, GITHUB_EVENT_NAME="pull_request",
                      GITHUB_EVENT_PATH=str(event), GITHUB_API_URL="http://127.0.0.1:9", FS_COMMENT="true")
     assert proc.returncode == 0
-    assert "could not post the PR comment" in proc.stdout
+    assert "the comment is in the job summary" in proc.stdout
 
 
 def test_feature_branches_do_not_shape_the_history(tmp_path, remote):
@@ -194,11 +217,36 @@ def test_feature_branches_do_not_shape_the_history(tmp_path, remote):
     assert branch_files(remote) == ["history/linux/2-1.jsonl", "history/linux/3-1.jsonl"]
 
 
+@pytest.mark.parametrize("event", ["workflow_run", "issue_comment", "pull_request_target"])
+def test_results_of_a_pull_request_are_no_proof_about_the_default_branch(tmp_path, remote, event):
+    # in these events GitHub names the default branch and its newest commit, whatever was tested
+    main = {"FS_DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main"}
+    green = tmp_path / "green.xml"
+    green.write_text(GREEN)
+    assert record(tmp_path, remote, green, 1, 1, **main)[0].returncode == 0
+    proc, summary = record(tmp_path, remote, FIXTURE, 2, 1, GITHUB_EVENT_NAME=event, **main)
+    assert proc.returncode == 0 and "3 tests, 0 flaky" in summary, summary
+    assert branch_files(remote) == ["history/linux/1-1.jsonl"]
+
+
 def test_unreachable_history_is_not_an_empty_history(tmp_path):
     # before, a network error on a pull request made every known flaky test look like a new failure
     proc, summary = record(tmp_path, tmp_path / "missing.git", FIXTURE, 1, 1, GITHUB_EVENT_NAME="pull_request")
     assert proc.returncode == 0 and summary == ""
     assert "could not read the history" in proc.stdout
+
+
+@pytest.mark.parametrize("gate, code", [("false", 0), ("true", 1)])
+def test_an_odd_line_on_the_data_branch_does_not_turn_every_build_red(tmp_path, remote, gate, code):
+    record(tmp_path, remote, FIXTURE, 1, 1)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "--quiet", "--branch", "flaplog-data", str(remote), str(clone)], check=True)
+    (clone / "history" / "linux" / "1-1.jsonl").write_text('{"test": "cut o')
+    git = ["git", "-C", str(clone), "-c", "user.name=x", "-c", "user.email=x@example.org"]
+    subprocess.run([*git, "commit", "--quiet", "-am", "x"], check=True)
+    subprocess.run([*git, "push", "--quiet"], check=True)
+    proc, _ = record(tmp_path, remote, FIXTURE, 2, 1, fail=gate, GITHUB_EVENT_NAME="pull_request")
+    assert proc.returncode == code and "the history on branch flaplog-data cannot be read" in proc.stdout
 
 
 def test_several_patterns(tmp_path, remote):
@@ -234,6 +282,21 @@ def test_fail_on_drop(tmp_path, remote):
     assert record(tmp_path, tmp_path / "missing.git", usual, 6, 1, **gate, **pr)[0].returncode == 1
 
 
+def test_a_report_that_was_cut_off_is_not_a_pass(tmp_path, remote):
+    (tmp_path / "1.xml").write_text('<testsuite><testcase name="a"/></testsuite>')
+    (tmp_path / "2.xml").write_text('<testsuite><testcase name="b"><failure/></testcase><testca')
+    proc, _ = record(tmp_path, remote, tmp_path / "*.xml", 1, 1, FS_FAIL_ON_DROP="true")
+    assert proc.returncode == 1 and "::error::flaplog: a JUnit file cannot be read" in proc.stdout
+    proc, summary = record(tmp_path, remote, tmp_path / "*.xml", 2, 1)
+    assert proc.returncode == 0 and "::warning::flaplog: a JUnit file cannot be read" in proc.stdout and "1 tests" in summary
+
+
+@pytest.mark.parametrize("name, value", [("FS_FAIL_ON_DROP", "yes"), ("FS_RECORD", "no")])
+def test_yes_is_not_taken_for_no(tmp_path, remote, name, value):
+    proc, _ = record(tmp_path, remote, FIXTURE, 1, 1, **{name: value})
+    assert proc.returncode == 1 and f"is '{value}'; write true or false" in proc.stdout
+
+
 def test_jobs_with_the_same_label_keep_all_results(tmp_path, remote):
     green = tmp_path / "green.xml"
     green.write_text('<testsuite><testcase classname="m" name="other"/></testsuite>')
@@ -256,4 +319,15 @@ def test_flaky_tests_fail_the_step_with_a_reason(tmp_path, remote):
     green.write_text(FIXTURE.read_text().replace('<failure message="TimeoutError">network timed out</failure>', ""))
     record(tmp_path, remote, FIXTURE, 100, 1)
     proc, _ = record(tmp_path, remote, green, 100, 2, fail="true")
-    assert proc.returncode == 1 and "::error::flaplog: there are flaky tests" in proc.stdout
+    assert proc.returncode == 1 and "::error::flaplog: at least one test is proven flaky" in proc.stdout
+
+
+def test_comment_that_cannot_be_posted_goes_to_the_summary(tmp_path, remote):
+    """A pull request from a fork has a read-only token."""
+    assert record(tmp_path, remote, FIXTURE, 1, 1)[0].returncode == 0
+    event = tmp_path / "event.json"
+    event.write_text('{"pull_request": {"number": 1}}')
+    proc, summary = record(tmp_path, remote, FIXTURE, 2, 1, GITHUB_EVENT_NAME="pull_request", FS_COMMENT="true",
+                           GITHUB_EVENT_PATH=str(event), GITHUB_API_URL="http://127.0.0.1:9", NO_PROXY="127.0.0.1")
+    assert proc.returncode == 0, proc.stderr
+    assert "test(s) failed in this run" in summary

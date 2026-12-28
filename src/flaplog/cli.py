@@ -26,6 +26,21 @@ def _natural(path):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path.name)]
 
 
+def expand(pattern):
+    """Like glob.glob(recursive=True), but ** enters every folder once: links between the packages of a monorepo make circles."""
+    stars = re.search(r"(?:^|(?<=[\\/]))\*\*[\\/]", pattern)
+    if not stars:
+        return glob.glob(pattern, recursive=True)
+    found, seen = [], set()
+    for start in glob.glob(pattern[:stars.start()]) if stars.start() else ["."]:
+        for folder, folders, _ in os.walk(start, followlinks=True):
+            new = os.path.realpath(folder) not in seen
+            seen.add(os.path.realpath(folder))
+            folders[:] = [f for f in folders if new and not f.startswith(".")]  # hidden folders: as glob does
+            found += expand(os.path.join(glob.escape(folder), pattern[stars.end():])) if new else []
+    return found
+
+
 def prune(directory, keep_runs):
     """Delete all but the files of the newest keep_runs runs in each environment folder; return how many were deleted."""
     if keep_runs < 1:
@@ -54,7 +69,7 @@ def load_history(paths):
                 if line.strip():
                     try:
                         rec = json.loads(line)
-                        rec["test"], rec["commit"] = str(rec["test"]), str(rec["commit"])
+                        rec["test"], rec["commit"], rec["env"] = str(rec["test"]), str(rec["commit"]), str(rec.get("env") or "")
                         normalise(rec)
                     except (ValueError, TypeError, KeyError) as e:
                         raise ValueError(f"{f}, line {n}: not a result written by `flaplog ingest` ({e})") from None
@@ -62,15 +77,20 @@ def load_history(paths):
     return records
 
 
+def warn(text):
+    """One line on stderr. In a workflow, a line that starts with :: is a command to GitHub, and so is ##[ anywhere in it."""
+    print("warning: " + " ".join(text.split()).replace("#[", "# ["), file=sys.stderr)
+
+
 def ingest(patterns, out, commit, run, env):
     """Append the results in all matching reports to the open file `out`; return (results, files read)."""
     results = read = 0
-    paths = [p for pattern in patterns for p in ([pattern] if os.path.exists(pattern) else sorted(glob.glob(pattern, recursive=True)))]
+    paths = [p for pattern in patterns for p in ([pattern] if os.path.exists(pattern) else sorted(expand(pattern)))]
     for path in {os.path.realpath(p): p for p in paths}.values():  # patterns can overlap
         try:
             records = list(read_junit(path, commit, run, env))
         except (OSError, ET.ParseError, ValueError, LookupError) as e:  # cut off when the tests crashed, odd encoding
-            print(" ".join(f"warning: {path}: {e}".split()), file=sys.stderr)  # a line of its own could be a command to GitHub
+            warn(f"{path}: {e}")
             continue
         out.writelines(json.dumps(rec) + "\n" for rec in records)
         results += len(records)
@@ -105,8 +125,8 @@ def markdown(reports, history, show_all=False):
     return "\n".join(lines) + "\n"
 
 
-def compare_markdown(c, max_rows=MAX_ROWS):
-    lines = ["# flaplog pass rates", ""]
+def compare_markdown(c, max_rows=MAX_ROWS, heading="# flaplog pass rates"):
+    lines = [heading, ""]
     if not c.changes and not c.new:
         return "\n".join(lines + ["No test ran in this run."]) + "\n"
     if not c.changes:
@@ -119,7 +139,7 @@ def compare_markdown(c, max_rows=MAX_ROWS):
         lines.append(f"This run against the {runs}: {verdict}.")
     shown = [x for x in c.changes if x.before[0] or x.now[0]]
     if shown:
-        lines += ["", "| Test | Before | Now | Change in points (95% CI) | p | |", "|---|---:|---:|---:|---:|---|"]
+        lines += ["", "| Test | Passed before | Passed now | Change in points (95% CI) | p | |", "|---|---:|---:|---:|---:|---|"]
     if len(c.changes) > 1 and shown:
         lines.append(f"| **all {len(c.changes)} tests** | {c.before:.1%} | {c.now:.1%} | {_points(c.now - c.before, c.interval)} "
                      f"| {_p(c.p)} | {'**dropped**' if c.dropped else ''} |")
@@ -130,7 +150,7 @@ def compare_markdown(c, max_rows=MAX_ROWS):
     if len(shown) > max_rows:
         lines += ["", f"… and {len(shown) - max_rows} more."]
     if shown and not c.any_drop:
-        lines += ["", "\"No clear drop\" is not proof that nothing changed: the lower end of each interval is the drop these results cannot rule out."]
+        lines += ["", "\"No clear drop\" is not proof that nothing changed: the first number of each interval shows how large a drop these results cannot rule out."]
     for what, tests in [("ran in the last recorded run but not in this one", c.missing), ("have no earlier results", c.new)]:
         if tests:
             lines += ["", f"{len(tests)} test(s) {what}: " + ", ".join(map(code, tests[:10]))
@@ -152,6 +172,19 @@ def _p(p):
     return f"{p:.3f}" if p >= 0.001 else "<0.001"
 
 
+def _api_error(e, token):
+    """What GitHub says went wrong, and what helps."""
+    said, status = str(e.reason), getattr(e, "code", None)
+    try:
+        said = json.loads(e.read())["message"]
+    except (AttributeError, KeyError, TypeError, ValueError):  # no answer, or not one of the API
+        pass
+    hint = {404: " (no such repository, or it is private: set FLAPLOG_TOKEN)", 401: " (the token is not valid)"}.get(status, "")
+    if status == 429 or (status == 403 and "rate limit" in said):
+        hint = " (wait an hour, use a smaller --max-runs" + ("" if token else ", or set FLAPLOG_TOKEN to any GitHub token") + ")"
+    return f"GitHub API error: {said}{hint}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="flaplog", description="Find flaky tests in CI history.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -165,7 +198,7 @@ def main(argv=None):
     ing = sub.add_parser("ingest", help="append JUnit XML results of one CI run to a history file")
     ing.add_argument("reports", nargs="+", help="JUnit XML files or glob patterns (** for any depth)")
     ing.add_argument("--history", required=True, help="JSON Lines history file (created if missing)")
-    ing.add_argument("--commit", required=True)
+    ing.add_argument("--commit", required=True, help="commit that was tested (git SHA)")
     ing.add_argument("--run", required=True, help="CI run id (e.g. GITHUB_RUN_ID-GITHUB_RUN_ATTEMPT)")
     ing.add_argument("--env", default="", help="job / matrix label, e.g. ubuntu-py3.12")
 
@@ -173,11 +206,11 @@ def main(argv=None):
     ana.add_argument("history", nargs="+", help="history files or directories of *.jsonl files")
     ana.add_argument("--format", choices=["md", "json"], default="md")
     ana.add_argument("--all", action="store_true", help="also list tests that pass, stopped flaking or no longer run")
-    ana.add_argument("--fail-on-flaky", action="store_true", help="exit 1 if any test is proven flaky")
+    ana.add_argument("--fail-on-flaky", action="store_true", help="exit 1 if a test is proven flaky and has not stopped flaking")
 
     cmp = sub.add_parser("compare", help="did pass rates drop in this run? For tests that are not expected to always pass")
     cmp.add_argument("--history", nargs="+", required=True, help="history files or directories (this run is left out if it is in there)")
-    cmp.add_argument("--current", required=True, help="history file with only this run's results")
+    cmp.add_argument("--current", required=True, help="history file with only this run's results (written by ingest)")
     cmp.add_argument("--last", type=positive, default=20, help="compare with this many of the newest runs per environment (default: 20)")
     cmp.add_argument("--format", choices=["md", "json"], default="md")
     cmp.add_argument("--fail-on-drop", action="store_true",
@@ -187,14 +220,16 @@ def main(argv=None):
     prn.add_argument("directory", help="history directory with one folder per environment")
     prn.add_argument("--keep-runs", type=int, required=True, help="runs to keep per environment")
 
-    bf = sub.add_parser("backfill", help="build history from past GitHub Actions runs' JUnit artifacts")
+    bf = sub.add_parser("backfill", help="build history from past GitHub Actions runs' JUnit artifacts",
+                        description="Build history from past GitHub Actions runs' JUnit artifacts. "
+                                    "Set FLAPLOG_TOKEN to a GitHub token: downloading artifacts needs one.")
     bf.add_argument("--repo", required=True, help="owner/name")
     bf.add_argument("--out", required=True, help="history directory to write into (e.g. history/)")
     bf.add_argument("--artifact", default=r"junit|test", help="regex for artifact names (default: junit|test)")
     bf.add_argument("--env", help="one environment label for all artifacts (default: the artifact name)")
     bf.add_argument("--workflow", help="workflow file name or id, e.g. ci.yml")
     bf.add_argument("--branch", help="only runs on this branch (default: the default branch; '*' for all branches)")
-    bf.add_argument("--max-runs", type=positive, default=100)
+    bf.add_argument("--max-runs", type=positive, default=100, help="newest completed runs to look at (default: 100)")
 
     prc = sub.add_parser("pr-comment", help="explain this run's failures using the recorded history")
     prc.add_argument("--history", nargs="+", required=True, help="history files or directories")
@@ -223,31 +258,27 @@ def run(args):
         removed = prune(Path(args.directory), args.keep_runs)
         print(f"{args.directory}: removed {removed} old run file(s)")
         return 0
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if args.command == "scan":
-        token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
         try:
-            result = scanning.scan(os.environ.get("GITHUB_API_URL", "https://api.github.com"), args.repo, token,
+            result = scanning.scan(api, args.repo, token,
                                    args.max_runs, args.branch, lambda text: print(f"{args.repo}: {text} ...", file=sys.stderr))
         except urllib.error.URLError as e:
-            status = getattr(e, "code", None)
-            hint = {404: " (no such repository, or it is private: set FLAPLOG_TOKEN)", 401: " (the token is not valid)"}.get(status, "")
-            if status in (403, 429):
-                hint = " (rate limit: wait an hour, use a smaller --max-runs" + ("" if token else ", or set FLAPLOG_TOKEN to any GitHub token") + ")"
-            print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}{hint}", file=sys.stderr)
+            print(f"{args.repo}: {_api_error(e, token)}", file=sys.stderr)
             return 1
         print(json.dumps(scanning.to_dict(result), indent=2) if args.format == "json" else scanning.markdown(result), end="")
         return 0
     if args.command == "backfill":
-        token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
         try:
             written, looked, problems = backfill(
-                os.environ.get("GITHUB_API_URL", "https://api.github.com"), args.repo, token,
+                api, args.repo, token,
                 args.out, args.artifact, args.env, args.workflow, args.branch, args.max_runs)
         except urllib.error.URLError as e:  # listing runs failed: nothing to do
-            print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}", file=sys.stderr)
+            print(f"{args.repo}: {_api_error(e, token)}", file=sys.stderr)
             return 1
         for p in problems:
-            print(f"warning: {p}", file=sys.stderr)
+            warn(p)
         print(f"{args.out}: {written} run file(s) written from {looked} run(s)"
               + (f", {len(problems)} problem(s)" if problems else ""))
         return 1 if problems else 0
@@ -255,14 +286,14 @@ def run(args):
         current = load_history([args.current])
         history = load_history(args.history)
         rates = compare(history, current) if args.compare else None
-        body = explain_failures(history, current, dropped=bool(rates and rates.any_drop))
+        body = explain_failures(history, current, rates)
         if rates:
-            body += "\n" + compare_markdown(rates, MAX_COMMENT_ROWS).replace("# flaplog pass rates", "#### Pass rates")
+            body += "\n" + compare_markdown(rates, MAX_COMMENT_ROWS, "#### Pass rates")
         print(body, end="")
         if args.post:
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
                 number = json.load(f)["pull_request"]["number"]
-            upsert_comment(os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+            upsert_comment(api,
                            os.environ["GITHUB_REPOSITORY"], number, os.environ["FLAPLOG_TOKEN"], body,
                            create=bool(failed_tests(current)))  # no comment on a PR that never failed
         return 0

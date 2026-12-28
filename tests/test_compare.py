@@ -6,10 +6,10 @@ import sys
 import pytest
 
 from flaplog.analysis import analyse
-from flaplog.cli import main
+from flaplog.cli import compare_markdown, main, markdown
 from flaplog.compare import _overall, compare, drop_p
 from flaplog.junit import read_junit
-from flaplog.pr import failed_tests
+from flaplog.pr import explain_failures, failed_tests
 
 
 def runs(test, failures, results, run, env=""):
@@ -196,3 +196,25 @@ def test_no_test_ran(tmp_path, capsys):
     assert "No test ran in this run." in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["compare", "--history", hist, "--current", now, "--last", "0"])
+
+
+def test_comment_does_not_call_a_steady_repeated_test_a_new_failure():
+    def rows(run, failed):
+        return [{"test": "t", "commit": run, "run": run, "env": "", "sample": i, "outcome": "fail" if i < failed else "pass"}
+                for i in range(25)]
+    history, current = rows("a", 0), rows("b", 1)
+    body = explain_failures(history, current, compare(history, current))
+    assert "new failure" not in body and "failed 1 of 25 tries" in body
+
+
+def test_compare_looks_at_the_newest_20_runs():
+    history = [r for i in range(25) for r in runs("t", 0, 1, f"r{i}")]
+    assert compare(history, runs("t", 0, 1, "now")).baseline_runs == 20
+
+
+def test_long_evidence_and_long_tables_say_what_is_left_out():
+    history = [{"test": "t", "commit": f"c{i}", "run": f"{i}{o}", "outcome": o} for i in range(4) for o in ("pass", "fail")]
+    assert "; +1 more |" in markdown(analyse(history), history)
+    old, new = ([r for i in range(3) for r in runs(f"t{i}", failed, 1, run)] for failed, run in ((0, "old"), (1, "new")))
+    assert "… and 1 more." in compare_markdown(compare(old, new), max_rows=2)
+    assert " more." not in compare_markdown(compare(old, new), max_rows=3)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from flaplog import backfill
 from flaplog.cli import main
 
 FIXTURE = (Path(__file__).parent / "fixtures" / "run1.xml").read_text()
@@ -186,3 +187,47 @@ def test_unreachable_api_is_a_clean_error(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_API_URL", "http://127.0.0.1:9")
     assert main(["backfill", "--repo", "o/r", "--out", str(tmp_path)]) == 1
     assert "GitHub API error" in capsys.readouterr().err
+
+
+def test_backfill_reads_every_page_of_runs_and_artifacts(monkeypatch):
+    def answer(url, token):
+        page = int(url.rsplit("page=", 1)[1])
+        assert page in (1, 2)
+        key = "artifacts" if "/artifacts" in url else "workflow_runs"
+        return {key: [{"id": i, "name": f"a{i}"} for i in (range(100) if page == 1 else [100])]}
+
+    monkeypatch.setattr(backfill, "_json", answer)
+    assert len(backfill.runs("api", "o/r", None, branch="main", max_runs=500)) == 101
+    assert len(list(backfill._artifacts("api", "o/r", None, 1))) == 101
+
+
+@pytest.mark.parametrize("odd", ["password", "compression", "size", "download"])
+def test_an_odd_artifact_does_not_stop_the_others(github, tmp_path, monkeypatch, capsys, odd):
+    class BreaksOff(bytes):
+        def __len__(self):  # the server announces more than it sends
+            return super().__len__() + 9
+
+    data = bytearray(zipped(FIXTURE))
+    listed = data.index(b"PK\x01\x02")  # every file has two headers
+    if odd == "password":
+        data[6] = data[listed + 8] = 1
+    elif odd == "compression":
+        data[8] = data[listed + 10] = 99
+    elif odd == "size":
+        monkeypatch.setattr("flaplog.backfill.MAX_XML", len(GREEN.encode()))
+    github["blobs"]["/blob/20.zip"] = BreaksOff(data) if odd == "download" else bytes(data)
+    monkeypatch.setenv("GITHUB_API_URL", github["base"])
+    assert main(["backfill", "--repo", "o/r", "--out", str(tmp_path / "h")]) == 1
+    assert [p.name for p in (tmp_path / "h").rglob("*.jsonl")] == ["30-1.jsonl"]
+    assert "warning: run 20 artifact junit-linux" in capsys.readouterr().err
+
+
+def test_names_in_an_archive_are_no_commands_to_github(github, tmp_path, monkeypatch, capsys):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("a\n::error::b ##[error]c.xml", "<cut")
+    github["blobs"]["/blob/20.zip"] = buf.getvalue()
+    monkeypatch.setenv("GITHUB_API_URL", github["base"])
+    main(["backfill", "--repo", "o/r", "--out", str(tmp_path / "h")])
+    err = capsys.readouterr().err
+    assert "a ::error::b" in err and "\n::" not in err and "##[" not in err

@@ -106,3 +106,16 @@ def test_a_pattern_that_is_no_pattern(tmp_path, capsys, monkeypatch):
 def test_folder_names_for_labels():
     assert [safe(x) for x in ("..", ".git", "a/b", "")] == ["default", "git", "a_b", "default"]
     assert len(safe("测试" * 60)) < 100 and safe("x" * 300) != safe("x" * 299 + "y")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="links need special rights")
+def test_links_between_packages_do_not_make_an_endless_search(tmp_path, capsys, monkeypatch):
+    for name in "abc":  # every package has the others in its node_modules, as pnpm does it
+        (tmp_path / name / "node_modules").mkdir(parents=True)
+        (tmp_path / name / "junit.xml").write_text(f'<testsuite><testcase name="{name}"/></testsuite>')
+        for other in "abc".replace(name, ""):
+            (tmp_path / name / "node_modules" / other).symlink_to(tmp_path / other)
+    monkeypatch.chdir(tmp_path)
+    for pattern in ("**/junit.xml", f"{tmp_path}/**/*.xml", "?/**/**/junit.xml", "a/node_modules/**/junit.xml"):
+        main(["ingest", pattern, "--history", "h", "--commit", "c", "--run", "1"])
+        assert "+3 results from 3 file(s)" in capsys.readouterr().out

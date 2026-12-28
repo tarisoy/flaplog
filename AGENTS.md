@@ -15,7 +15,9 @@ Every change must keep `pytest -q` green. Add a failing test first when fixing a
 
 - `src/flaplog/analysis.py` — classification and statistics (no I/O).
 - `src/flaplog/junit.py` — JUnit XML reader.
-- `src/flaplog/cli.py` — `ingest`, `analyze`, `prune`, `backfill` and `pr-comment` commands, Markdown report.
+- `src/flaplog/cli.py` — all commands and the Markdown reports of `analyze` and `compare`.
+- `src/flaplog/scan.py` — `scan`: unreliable CI jobs from re-runs.
+- `src/flaplog/compare.py` — `compare`: did pass rates drop?
 - `src/flaplog/backfill.py` — history from past GitHub Actions runs' JUnit artifacts.
 - `src/flaplog/pr.py` — PR comment text and GitHub API upsert (stdlib `urllib`).
 - `action.yml`, `scripts/record.sh` — the GitHub Action; `tests/test_action.py` runs the script against a local bare git repo.

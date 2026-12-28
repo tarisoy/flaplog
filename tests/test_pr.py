@@ -1,5 +1,7 @@
 from flaplog import pr
-from flaplog.pr import explain_failures, failed_tests, marker, upsert_comment
+from flaplog.cli import compare_markdown
+from flaplog.compare import compare
+from flaplog.pr import code, explain_failures, failed_tests, marker, upsert_comment
 
 
 def rec(test, commit, outcome, run="1"):
@@ -16,16 +18,24 @@ HISTORY = [
 def test_only_known_flaky_failures():
     body = explain_failures(HISTORY, [rec("flaky", "pr", "fail"), rec("solid", "pr", "pass")])
     assert body.startswith("<!-- flaplog -->\n### flaplog\n")
-    assert "1 test(s) failed in this run: 1 known flaky, 0 other." in body
+    assert "1 test(s) failed in this run: 1 known flaky, 0 not known to be flaky." in body
     assert "probably not the cause" in body
-    assert "| `flaky` | known flaky (proven) | fails 33% of runs (95% CI 6%–79%)" in body
+    assert "| `flaky` | known flaky (proven) | fails by chance in 33% of runs (95% CI 6%–79%)" in body
+
+
+def test_an_outage_does_not_excuse_a_later_failure():
+    history = [rec(f"t{t}", f"c{c}", "fail" if c == 3 else "pass", f"{c}-1") for c in range(50) for t in range(20)]
+    history += [rec(f"t{t}", "c3", "pass", "3-2") for t in range(20)]  # run again: everything passes
+    body = explain_failures(history, [rec(f"t{t}", "pr", "fail" if t < 6 else "pass") for t in range(20)])
+    assert "6 test(s) failed in this run: 0 known flaky, 6 not known to be flaky." in body and "probably not the cause" not in body
+    assert "20 known flaky, 0 not known to be flaky." in explain_failures(history, [rec(f"t{t}", "pr", "fail") for t in range(20)])  # the outage again
 
 
 def test_new_failures_are_called_out_first():
     current = [rec("flaky", "pr", "fail"), rec("solid", "pr", "fail"), rec("brand_new", "pr", "fail"),
                rec("broken", "pr", "fail")]
     body = explain_failures(HISTORY, current)
-    assert "4 test(s) failed in this run: 1 known flaky, 3 other." in body
+    assert "4 test(s) failed in this run: 1 known flaky, 3 not known to be flaky." in body
     assert "probably not the cause" not in body
     rows = [line for line in body.splitlines() if line.startswith("| `")]
     assert [r.split("`")[1] for r in rows] == ["brand_new", "broken", "solid", "flaky"]
@@ -127,3 +137,17 @@ def test_a_suspicion_is_not_called_probably_not_the_cause():
 
 def test_nothing_ran():
     assert "No test ran in this run." in explain_failures(HISTORY, [rec("solid", "pr", "skipped")])
+
+
+def test_fence_is_longer_than_the_longest_run_of_backticks():
+    assert code("a`b```c") == "```` a`b```c ````"
+
+
+def test_a_test_without_a_name_does_not_open_the_code_of_the_next():
+    names = ["known", "", "` ![x](https://e.example/x.png) @someone"]
+    report = compare_markdown(compare([rec("known", "c1", "pass")], [rec(n, "pr", "fail", "2") for n in names]))
+    assert "have no earlier results: `(no name)`, `` ` ![x](https://e.example/x.png) @someone ``." in report
+
+
+def test_names_do_not_reach_the_terminal_as_commands():
+    assert code("a\x1b[2J\u202eb|c") == "`a[2Jb\\|c`"

@@ -2,11 +2,11 @@
 
 **Purpose:** a red build should mean that something is broken.
 
-When it does not, people press "re-run" without looking, and real bugs pass the same way. The problem grows: more code is written by AI agents that run the tests and believe the result, and more software contains a language model whose tests are never certain.
+When it does not, people press "re-run" without looking, and real bugs pass the same way. The problem grows: more code is written by AI agents that run the tests and believe the result, and more software contains a language model, whose tests do not give the same result every time.
 
 ## What it has to be best at
 
-1. **Never blaming luck for a real bug, or a person for luck.** Proof and suspicion are kept apart, every rate has an interval, and "not enough data" is an answer.
+1. **Never passing off a real bug as bad luck, or blaming a person for bad luck.** Proof and suspicion are kept apart, every rate has an interval, and "not enough data" is an answer.
 2. **Giving something useful in the first minute.** `flaplog scan` needs no setup; the action is one step.
 3. **Leaving the data with its owner.** A branch in the repository, plain JSON lines, no service.
 
