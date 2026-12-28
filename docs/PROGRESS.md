@@ -5,8 +5,16 @@ Working notes so any session can pick up where the last one stopped. Newest firs
 ## Working agreement
 
 - The repository owner directs the project and approves; an AI coding agent (Claude) does the implementation.
-- Repository starts **private**; the owner makes it public when v0.1 is ready.
 - Feature work happens on branches. Merging to `main`, releases, PyPI and replies to issues need the owner's yes.
+
+## 2026-12-28 — six reviews (branch `six-reviewers`)
+
+Six reviewers, one question each (accuracy, texts, code, safety, real use, value): 5, 7, 7, 5, 7 and 6 of 10 before the changes. What was found and fixed is in the CHANGELOG; 130 tests before, 166 now.
+
+- Simulated again (histories with a known truth): 2,400 of 2,400 flaky tests that broke for good are "failing" now, and at most 2.3% of tests that are only flaky are called so.
+- Idea, not done: a re-run on a pull request that passes is the most frequent proof of a flake, but nothing is recorded there. It would need a place of its own on the data branch, so that unmerged failures do not count as history, and it cannot work for forks.
+- Idea, not done: `scan` could show GitHub's own note on a failed job ("lost communication with the server").
+- Not checked: the runs API of GitHub on other repositories (blocked where this was done), Windows with the new way to start Python before CI ran.
 
 ## 2026-12-24 — 0.3.0 (branch `release-0.3.0`)
 

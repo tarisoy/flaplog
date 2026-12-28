@@ -237,14 +237,14 @@ def test_without_reruns_the_rate_is_a_lower_bound(tmp_path, capsys):
     r = by_test(history)["t"]
     assert (r.verdict, r.failures, r.unclear_failures, r.to_dict()["ci95"]) == ("suspected_flaky", 3, 2, None)
     text = markdown(analyse(history), history)
-    assert "| at least 20.0% |" in text and "in at least **1 of 7** recorded runs." in text
+    assert "| at least 3.6% |" in text and "in at least **1 of 7** recorded runs." in text
     assert by_test(line(["pass", "fail", "pass", "pass"]))["t"].unclear_failures == 0
 
 
 def test_failing_on_every_try_makes_the_rate_a_lower_bound():
     tries = [rec("t", c, o, run=r) for c, o, r in (("c2", "fail", "2"), ("c2", "pass", "2b"), ("c4", "fail", "4"), ("c4", "fail", "4b"))]
     r = by_test(line(["pass"] * 2) + tries[:2] + line(["pass"], first=3) + tries[2:] + line(["pass"], first=5))["t"]
-    assert (r.verdict, r.unclear_failures, r.rate_text) == ("proven_flaky", 2, "at least 16.7%")
+    assert (r.verdict, r.unclear_failures, r.rate_text) == ("proven_flaky", 2, "at least 3.0%")
 
 
 def test_a_deleted_test_does_not_stay_flaky():

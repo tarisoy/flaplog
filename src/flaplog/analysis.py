@@ -63,9 +63,9 @@ class TestReport:
 
     @property
     def rate_text(self):
-        if self.unclear_failures:
-            return f"at least {self.flake_rate:.1%}"
         lo, hi = self.interval
+        if self.unclear_failures:
+            return f"at least {lo:.1%}"
         return f"{self.flake_rate:.1%} ({lo:.1%}–{hi:.1%})"
 
     @property
@@ -188,7 +188,7 @@ def _report(test, envs, together, order, removed):
         else:
             proven += here_proven
             suspected += here_suspected
-            if _broken([o for _, _, o in on_good_code], red):
+            if _broken([o for x in commits.values() for _, o in x][:-red], red):
                 broken.append(f"failed {red} times in a row{where}, too often for bad luck")
             if here_proven or here_suspected:  # failed on every try: a bug or bad luck, nobody knows
                 unclear += sum(len(commits[c]) for c in list(commits)[1:-1] if c not in alone and all(o == "fail" for _, o in commits[c]))
@@ -202,9 +202,9 @@ def _report(test, envs, together, order, removed):
     # a rate that is over does not belong in the current one
     runs = counted[True] if proven or suspected else counted[True] + counted[False]
     r.flake_runs, r.flake_failures = len(runs), sum(o == "fail" for _, _, o in runs)
+    r.unclear_failures = unclear
     if r.verdict in FLAKY:
         r.flaked_in = {(env, run) for env, run, o in runs if o == "fail"}
-        r.unclear_failures = unclear
     return r
 
 

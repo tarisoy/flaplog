@@ -132,8 +132,13 @@ def flakes(jobs):
                 break
 
 
-def _workflow(run):
-    return run["name"] or run.get("path") or "(no name)"  # GitHub allows null here
+def _workflows(runs):
+    """run id -> its workflow. With `run-name:` in the workflow every run has a name of its own; then the path tells them apart."""
+    names = defaultdict(set)
+    for r in runs:
+        names[r.get("workflow_id")].add(r["name"])
+    return {r["id"]: r["name"] if r["name"] and (len(names[r.get("workflow_id")]) == 1 or not r.get("path"))
+            else r.get("path") or "(no name)" for r in runs}  # GitHub allows null as a name
 
 
 def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: None):
@@ -146,7 +151,8 @@ def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: Non
         dates = sorted(r["created_at"][:10] for r in runs)
         result.first, result.last = dates[0], dates[-1]
     # skipped, cancelled and never started runs could not show a flake
-    per_workflow = Counter(_workflow(r) for r in runs if r["conclusion"] in ("success", *FAILED))
+    workflow = _workflows(runs)
+    per_workflow = Counter(workflow[r["id"]] for r in runs if r["conclusion"] in ("success", *FAILED))
     found = {}
     for run in runs:
         if run["run_attempt"] < 2:
@@ -169,7 +175,7 @@ def scan(api, repo, token, max_runs=1000, branch=None, progress=lambda text: Non
         result.flaked += 1
         waits = []
         for failed, passed in flaked:
-            key = (_workflow(run), failed[0]["name"])
+            key = (workflow[run["id"]], failed[0]["name"])
             job = found.setdefault(key, Job(*key, per_workflow[key[0]]))
             job.flaked += 1
             for attempt in failed:

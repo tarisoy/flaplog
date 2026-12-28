@@ -70,6 +70,12 @@ def github(monkeypatch):
     server.shutdown()
 
 
+def test_runs_with_names_of_their_own_belong_to_one_workflow(github, capsys):
+    github["runs"] = [{**run(n, 3 if n == 7 else 1, name=f"change {n}"), "workflow_id": 1, "path": ".github/workflows/ci.yml"} for n in range(7, 27)]
+    assert main(["scan", "o/r"]) == 0
+    assert "| `.github/workflows/ci.yml / test \\| linux` | 1 of 20 |" in capsys.readouterr().out
+
+
 def test_scan(github, capsys):
     assert main(["scan", "o/r"]) == 0
     out = capsys.readouterr().out

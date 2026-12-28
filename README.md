@@ -34,7 +34,7 @@ Tried on a large JavaScript project in December 2026: 6,000 runs from 5 days, re
 
 Look at the failing step: most of these runs broke before any test had started, so fixing tests would not have helped.
 
-It is a lower bound: failures that nobody re-ran are not visible. Jobs that only report that others failed ("all checks passed?") are left out. Public repositories need no token, but GitHub allows only 60 requests an hour without one; set `FLAPLOG_TOKEN` to any token for more (`--max-runs 10000` takes about 100 requests, plus one per run that was run again).
+It is a lower bound: failures that nobody re-ran are not visible. Jobs that only report that others failed ("all checks passed?") are left out where flaplog can tell. Public repositories need no token, but GitHub allows only 60 requests an hour without one; set `FLAPLOG_TOKEN` to any token for more (`--max-runs 10000` takes about 100 requests, plus one per run that was run again).
 
 ## Quick start for tests
 
@@ -74,9 +74,9 @@ Flaky tests are a maintainer tax: contributors see red CI on correct pull reques
 
 Environments (OS, Python version, matrix job) are kept apart, so a test that only fails on Windows is reported as failing, not flaky.
 
-For each flaky test, flaplog estimates the **flake rate** — how often it fails on code where it can pass — with a 95% Wilson interval, and reports in how many recorded runs a flaky test failed (all jobs of a matrix are one run). Some failures stay unclear (two commits in a row failed, or one commit failed on every try: a bug or bad luck?). The rate is then a lower bound ("at least 20%"), without an interval. When five or more tests flake in the same run, the report points to that run: an outage is one problem, not fifty flaky tests. It does not excuse a later failure in a pull request either, unless most of those tests fail together again.
+For each flaky test, flaplog estimates the **flake rate** — how often it fails on code where it can pass — with a 95% Wilson interval, and reports in how many recorded runs a flaky test failed (all jobs of a matrix are one run). Some failures stay unclear (two commits in a row failed, or one commit failed on every try: a bug or bad luck?). The rate is then a lower bound ("at least 4%"), without an interval. When five or more tests flake in the same run, the report points to that run: an outage is one problem, not fifty flaky tests. It does not excuse a later failure in a pull request either, unless most of those tests fail together again.
 
-A fixed test should not stay on the list for ever. flaplog takes a cautious estimate of the old flake rate (the lower end of its 95% interval) and drops the test once the clean streak since the last flake had less than a 5% chance at that rate. In simulations of 1,000 runs, 1–3.5% of tests that were still flaky were dropped too early; a test that flaked in 10% of runs needs about 40 clean runs, one at 2% about 260.
+A fixed test should not stay on the list for ever. flaplog takes a cautious estimate of the old flake rate (the lower end of its 95% interval) and drops the test once the clean streak since the last flake had less than a 5% chance at that rate. The fewer flakes it has seen, the longer that takes: 45 clean runs after 20 flakes in 200 runs, 106 after 2 in 20, 167 after 1 in 10. In simulations, 1–3.5% of the tests that still flake are off the list at any one moment; the next flake puts them back.
 
 Two results under one name in a single run are not counted as proof, because they are usually two different tests. Retries reported by Maven Surefire or Gradle (`<flakyFailure>`) are, and so are repetitions by `pytest --count N` (pytest-repeat).
 
@@ -190,6 +190,7 @@ Any test runner that writes JUnit XML works (pytest `--junitxml`, Maven Surefire
 - Tests that a report does not tell apart count as one. The reporter of Node.js, for example, writes no group or file names into the test's name.
 - A test that passes and then fails for good on the same commit (a server went away, a certificate ran out) is reported as proven flaky: the commit is not the reason, but it may not be the test either.
 - If failed jobs are re-run only once, high flake rates come out low, because some commits then fail on every try: in simulations 14% for a test that fails in 20% of runs, 25% for one at 50%. The report then says "at least".
+- Runs are ordered by their number, and a re-run counts as part of its old run. If an old commit is run again and flakes now, the test can still be called "no longer flaky", and `compare` measures that re-run against newer runs.
 - A bug that the very next commit fixed looks like a suspected flake if nobody re-ran the failed job.
 - A test that fails only when others run before it is reported as flaky; flaplog does not look for the cause.
 - "Five or more tests together" as the sign of a shared cause is a rule of thumb.

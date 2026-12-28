@@ -87,7 +87,7 @@ def explain_failures(history, current, rates=None):
         elif r and r.verdict in FLAKY:
             lo, hi = r.interval
             proven = proven and r.verdict == "proven_flaky"
-            rate = f"at least {r.flake_rate:.0%} of runs" if r.unclear_failures else f"{r.flake_rate:.0%} of runs (95% CI {lo:.0%}–{hi:.0%})"
+            rate = f"at least {lo:.0%} of runs" if r.unclear_failures else f"{r.flake_rate:.0%} of runs (95% CI {lo:.0%}–{hi:.0%})"
             flaky.append(f"| {name} | known flaky ({'proven' if r.verdict == 'proven_flaky' else 'suspected'}) "
                          f"| fails by chance in {rate} |")
         elif r and r.verdict == "failing":
