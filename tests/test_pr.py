@@ -1,5 +1,7 @@
 from flaplog import pr
-from flaplog.pr import explain_failures, failed_tests, marker, upsert_comment
+from flaplog.cli import compare_markdown
+from flaplog.compare import compare
+from flaplog.pr import code, explain_failures, failed_tests, marker, upsert_comment
 
 
 def rec(test, commit, outcome, run="1"):
@@ -137,5 +139,16 @@ def test_nothing_ran():
     assert "No test ran in this run." in explain_failures(HISTORY, [rec("solid", "pr", "skipped")])
 
 
+<<<<<<< ours
 def test_fence_is_longer_than_the_longest_run_of_backticks():
     assert pr.code("a`b```c") == "```` a`b```c ````"
+=======
+def test_a_test_without_a_name_does_not_open_the_code_of_the_next():
+    names = ["known", "", "` ![x](https://e.example/x.png) @someone"]
+    report = compare_markdown(compare([rec("known", "c1", "pass")], [rec(n, "pr", "fail", "2") for n in names]))
+    assert "have no earlier results: `(no name)`, `` ` ![x](https://e.example/x.png) @someone ``." in report
+
+
+def test_names_do_not_reach_the_terminal_as_commands():
+    assert code("a\x1b[2J\u202eb|c") == "`a[2Jb\\|c`"
+>>>>>>> theirs
