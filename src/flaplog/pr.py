@@ -3,8 +3,9 @@ import hashlib
 import json
 import re
 import urllib.request
+from collections import defaultdict
 
-from flaplog.analysis import FLAKY, analyse, normalise
+from flaplog.analysis import FLAKY, TOGETHER, analyse, normalise
 from flaplog.backfill import safe
 
 MAX_ROWS = 50  # GitHub refuses comments over 65,536 characters
@@ -57,6 +58,15 @@ def explain_failures(history, current, rates=None):
     # a test that flakes on Linux may be solid on Windows
     known = {(r.test, env): r for env in envs for r in analyse([rec for rec in history if rec.get("env", "") == env])}
     failed = failed_tests(current)
+    crowds = defaultdict(set)  # (env, run) -> the tests that flaked in it
+    for r in known.values():
+        for key in r.flaked_in:
+            crowds[key].add((r.test, key[0]))
+
+    def outage(r):
+        """Did this test only ever flake together with many others, most of which pass now?"""
+        return all(len(tests) >= TOGETHER and 2 * len(tests & set(failed)) < len(tests) for tests in map(crowds.get, r.flaked_in))
+
     label = ", ".join(filter(None, envs))
     lines = [marker(label), f"### flaplog: {cell(label)}" if label else "### flaplog", ""]
     if not failed:
@@ -69,7 +79,9 @@ def explain_failures(history, current, rates=None):
     steady = {(c.test, c.env): c.now for c in rates.changes if c.now[1] > 1 and not c.dropped} if rates else {}
     for test, env in failed:
         r, name = known.get((test, env)), code(test) + (f" [{cell(env)}]" if len(envs) > 1 else "")
-        if r and r.verdict in FLAKY:
+        if r and r.verdict in FLAKY and outage(r):
+            new.append(f"| {name} | **new failure** | failed before only in an outage, together with many tests that pass now |")
+        elif r and r.verdict in FLAKY:
             lo, hi = r.interval
             proven = proven and r.verdict == "proven_flaky"
             rate = f"at least {r.flake_rate:.0%} of runs" if r.unclear_failures else f"{r.flake_rate:.0%} of runs (95% CI {lo:.0%}–{hi:.0%})"

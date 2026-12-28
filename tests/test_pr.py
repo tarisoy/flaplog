@@ -21,6 +21,14 @@ def test_only_known_flaky_failures():
     assert "| `flaky` | known flaky (proven) | fails by chance in 33% of runs (95% CI 6%–79%)" in body
 
 
+def test_an_outage_does_not_excuse_a_later_failure():
+    history = [rec(f"t{t}", f"c{c}", "fail" if c == 3 else "pass", f"{c}-1") for c in range(50) for t in range(20)]
+    history += [rec(f"t{t}", "c3", "pass", "3-2") for t in range(20)]  # run again: everything passes
+    body = explain_failures(history, [rec(f"t{t}", "pr", "fail" if t < 6 else "pass") for t in range(20)])
+    assert "6 test(s) failed in this run: 0 known flaky, 6 other." in body and "probably not the cause" not in body
+    assert "20 known flaky, 0 other." in explain_failures(history, [rec(f"t{t}", "pr", "fail") for t in range(20)])  # the outage again
+
+
 def test_new_failures_are_called_out_first():
     current = [rec("flaky", "pr", "fail"), rec("solid", "pr", "fail"), rec("brand_new", "pr", "fail"),
                rec("broken", "pr", "fail")]

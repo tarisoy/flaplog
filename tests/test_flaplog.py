@@ -68,7 +68,7 @@ def test_a_fixed_test_is_no_longer_flaky(tmp_path, capsys):
     assert main(["analyze", str(hist), "--fail-on-flaky"]) == 0  # does not fail the build for ever
     assert "0 flaky, 1 no longer flaky" in capsys.readouterr().out
     # still flaky on another system: judged there, with the rate of that system
-    windows = [rec("t", "c0", "fail", "win", "0-1"), rec("t", "c0", "pass", "win", "0-2")]
+    windows = [rec("t", "c60", "fail", "win", "60-1"), rec("t", "c60", "pass", "win", "60-2")]
     r = by_test(flake + clean + windows)["t"]
     assert r.verdict == "proven_flaky" and (r.flake_failures, r.flake_runs) == (1, 2)
 
@@ -104,6 +104,12 @@ def test_an_outage_counts_as_one_red_run(tmp_path, capsys):
     assert "**1 of 21** recorded runs (4.8%" in out and "50 tests flaked together in run 7-1" in out
 
 
+def test_the_jobs_of_a_matrix_are_one_run():
+    history = [rec("t", f"c{i}", "fail" if e == i else "pass", f"os{e}", f"{i}-1") for i in range(4) for e in range(4)]
+    history += [rec("t", f"c{i}", "pass", f"os{i}", f"{i}-2") for i in range(4)]
+    assert flaky_runs(history, analyse(history))[:2] == (8, 4)  # each of the 4 runs was red and was run again
+
+
 def test_different_environments_are_not_mixed():
     # fails only on windows: a platform bug, not flakiness
     history = [rec("t", "c1", "pass", env="linux"), rec("t", "c1", "fail", env="windows")]
@@ -122,6 +128,13 @@ def test_real_regression_and_fix():
     assert by_test(still_broken)["t"].verdict == "failing"
     fixed = still_broken + [rec("t", "c4", "pass")]
     assert by_test(fixed)["t"].verdict == "passing"  # two failures in a row then a fix: not flaky
+
+
+def test_a_flaky_test_that_broke_is_failing():
+    flaky = line(["pass"] * 20) + [rec("t", "c5", "fail", run="5b")]
+    assert by_test(flaky + line(["fail"], first=20))["t"].verdict == "proven_flaky"  # once more may be bad luck
+    r = by_test(flaky + line(["fail"] * 4, first=20))["t"]
+    assert r.verdict == "failing" and r.evidence[0] == "failed 4 times in a row, too often for bad luck"
 
 
 def test_skips_are_ignored_and_bad_outcomes_rejected():
@@ -228,12 +241,26 @@ def test_without_reruns_the_rate_is_a_lower_bound(tmp_path, capsys):
     assert by_test(line(["pass", "fail", "pass", "pass"]))["t"].unclear_failures == 0
 
 
+def test_failing_on_every_try_makes_the_rate_a_lower_bound():
+    tries = [rec("t", c, o, run=r) for c, o, r in (("c2", "fail", "2"), ("c2", "pass", "2b"), ("c4", "fail", "4"), ("c4", "fail", "4b"))]
+    r = by_test(line(["pass"] * 2) + tries[:2] + line(["pass"], first=3) + tries[2:] + line(["pass"], first=5))["t"]
+    assert (r.verdict, r.unclear_failures, r.rate_text) == ("proven_flaky", 2, "at least 16.7%")
+
+
 def test_a_deleted_test_does_not_stay_flaky():
     history = [rec("old", "c0", "fail", run="0"), rec("old", "c0", "pass", run="0b"), rec("broken", "c0", "fail", run="0b")]
     assert {r.verdict for r in analyse(history + line(["pass"] * 9, first=1))} == {"proven_flaky", "failing", "passing"}
     reports = by_test(history + line(["pass"] * 30, first=1))
     assert (reports["old"].verdict, reports["broken"].verdict) == ("gone", "gone")
     assert reports["old"].evidence == ["flaky earlier, but not in the last 30 runs"]
+
+
+def test_an_environment_that_was_removed_does_not_stay_flaky():
+    history = [rec("t", "c0", "fail", "py3.9", "0-1"), rec("t", "c0", "pass", "py3.9", "0-2"), rec("t", "c0", "pass", "py3.12", "0-1")]
+    newer = [rec("t", f"c{i}", "pass", "py3.12", str(i)) for i in range(1, 31)]
+    assert by_test(history + newer[:9])["t"].verdict == "proven_flaky"
+    r = by_test(history + newer)["t"]
+    assert (r.verdict, r.evidence) == ("gone", ["flaky earlier, but not in the last 30 runs [py3.9]"])
 
 
 def test_a_test_that_runs_now_and_then_is_not_deleted():

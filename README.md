@@ -68,13 +68,13 @@ Flaky tests are a maintainer tax: contributors see red CI on correct pull reques
 | **flaky (proven)** | The same commit, in the same CI environment, both passed and failed in different runs. Same code, same setup, different result. |
 | **flaky (suspected)** | One failure on a commit, never repeated there, with passes on the commits right before and after it — unless five or more tests did so together, which is a broken commit. |
 | **no longer flaky** | Was flaky, but has passed so often since its last flake that it would have failed again by now (see below). |
-| **failing** | The latest result in some environment is a failure — probably a real bug, not flakiness. |
-| **no longer run** | Was flaky or failing, but is missing from the last ten runs or more: deleted or renamed. |
+| **failing** | The latest result in some environment is a failure — probably a real bug, not flakiness. Also a flaky test that has failed more often in a row than its flake rate explains. |
+| **no longer run** | Was flaky or failing, but is missing from the last ten runs or more: deleted or renamed, or its environment was taken out of the matrix. |
 | **passing** | Everything else, including failures that were later fixed. |
 
 Environments (OS, Python version, matrix job) are kept apart, so a test that only fails on Windows is reported as failing, not flaky.
 
-For each flaky test, flaplog estimates the **flake rate** — how often it fails on code where it can pass — with a 95% Wilson interval, and reports in how many recorded runs a flaky test failed. Without re-runs, some failures stay unclear (two commits in a row failed: a bug or bad luck?). The rate is then a lower bound ("at least 20%"), without an interval. When five or more tests flake in the same run, the report points to that run: an outage is one problem, not fifty flaky tests.
+For each flaky test, flaplog estimates the **flake rate** — how often it fails on code where it can pass — with a 95% Wilson interval, and reports in how many recorded runs a flaky test failed (all jobs of a matrix are one run). Some failures stay unclear (two commits in a row failed, or one commit failed on every try: a bug or bad luck?). The rate is then a lower bound ("at least 20%"), without an interval. When five or more tests flake in the same run, the report points to that run: an outage is one problem, not fifty flaky tests. It does not excuse a later failure in a pull request either, unless most of those tests fail together again.
 
 A fixed test should not stay on the list for ever. flaplog takes a cautious estimate of the old flake rate (the lower end of its 95% interval) and drops the test once the clean streak since the last flake had less than a 5% chance at that rate. In simulations of 1,000 runs, 1–3.5% of tests that were still flaky were dropped too early; a test that flaked in 10% of runs needs about 40 clean runs, one at 2% about 260.
 
@@ -183,7 +183,7 @@ Any test runner that writes JUnit XML works (pytest `--junitxml`, Maven Surefire
 - `analyze` holds the whole history in memory: a million results (500 runs of 2,000 tests) take about 10 seconds and 1 GB. For larger test suites set `keep-runs` lower.
 - Tests that a report does not tell apart count as one. The reporter of Node.js, for example, writes no group or file names into the test's name.
 - A test that passes and then fails for good on the same commit (a server went away, a certificate ran out) is reported as proven flaky: the commit is not the reason, but it may not be the test either.
-- Flake rates above about 30% come out a little low (47% for 50% in simulations), because some commits then fail on every try.
+- If failed jobs are re-run only once, high flake rates come out low, because some commits then fail on every try: in simulations 14% for a test that fails in 20% of runs, 25% for one at 50%. The report then says "at least".
 - A bug that the very next commit fixed looks like a suspected flake if nobody re-ran the failed job.
 - A test that fails only when others run before it is reported as flaky; flaplog does not look for the cause.
 - "Five or more tests together" as the sign of a shared cause is a rule of thumb.
