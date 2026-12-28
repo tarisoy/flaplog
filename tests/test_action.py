@@ -236,6 +236,19 @@ def test_unreachable_history_is_not_an_empty_history(tmp_path):
     assert "could not read the history" in proc.stdout
 
 
+@pytest.mark.parametrize("gate, code", [("false", 0), ("true", 1)])
+def test_an_odd_line_on_the_data_branch_does_not_turn_every_build_red(tmp_path, remote, gate, code):
+    record(tmp_path, remote, FIXTURE, 1, 1)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "--quiet", "--branch", "flaplog-data", str(remote), str(clone)], check=True)
+    (clone / "history" / "linux" / "1-1.jsonl").write_text('{"test": "cut o')
+    git = ["git", "-C", str(clone), "-c", "user.name=x", "-c", "user.email=x@example.org"]
+    subprocess.run([*git, "commit", "--quiet", "-am", "x"], check=True)
+    subprocess.run([*git, "push", "--quiet"], check=True)
+    proc, _ = record(tmp_path, remote, FIXTURE, 2, 1, fail=gate, GITHUB_EVENT_NAME="pull_request")
+    assert proc.returncode == code and "the history on branch flaplog-data cannot be read" in proc.stdout
+
+
 def test_several_patterns(tmp_path, remote):
     for d in ("a/deep/er", "b"):
         (tmp_path / d).mkdir(parents=True)

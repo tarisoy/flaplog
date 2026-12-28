@@ -69,7 +69,7 @@ def load_history(paths):
                 if line.strip():
                     try:
                         rec = json.loads(line)
-                        rec["test"], rec["commit"] = str(rec["test"]), str(rec["commit"])
+                        rec["test"], rec["commit"], rec["env"] = str(rec["test"]), str(rec["commit"]), str(rec.get("env") or "")
                         normalise(rec)
                     except (ValueError, TypeError, KeyError) as e:
                         raise ValueError(f"{f}, line {n}: not a result written by `flaplog ingest` ({e})") from None

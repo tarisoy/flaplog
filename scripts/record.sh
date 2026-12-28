@@ -173,7 +173,14 @@ if [ "${FS_COMPARE:-false}" = "true" ] || [ "${FS_FAIL_ON_DROP:-false}" = "true"
   flaplog compare --history "$work/history" --current "$current" --fail-on-drop > "$report" || dropped=true
   echo >> "$report"
 fi
-flaplog analyze "${sources[@]}" >> "$report"
+if ! flaplog analyze "${sources[@]}" >> "$report"; then  # one odd line on the data branch must not turn every build red
+  if [ "${FS_FAIL_ON_DROP:-false}" = "true" ] || [ "${FS_FAIL_ON_FLAKY:-false}" = "true" ]; then
+    echo "::error::flaplog: the history on branch $FS_BRANCH cannot be read (see the log)"
+    exit 1
+  fi
+  echo "::warning::flaplog: the history on branch $FS_BRANCH cannot be read (see the log), so no report"
+  exit 0
+fi
 if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
   cat "$report" >> "$GITHUB_STEP_SUMMARY"
 fi
