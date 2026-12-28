@@ -149,7 +149,7 @@ A test that asks a model a question will not pass every time, so "failed" says l
 - **Baseline:** the newest 20 recorded runs of the same `env` (`--last` on the command line). With no history yet, the first run passes.
 - **Method:** Fisher's exact test per test, and an exact stratified test for all tests together, which finds a small drop spread over many questions even if each is asked only once per run. If nothing changed and results are independent, the chance of any false alarm in a run is at most 5%.
 - **Repeats:** `pytest --count N` (pytest-repeat) is recognised if every test in the report ran N times; `test_x[2-3]` alone could also be a test with two parameters. With other runners, write one report per repetition (`r1.xml`, `r2.xml`, ...); every result counts.
-- **No result is not a pass:** with `fail-on-drop`, the step also fails if the tests wrote no report or were all skipped or not found (for example because the API key is missing).
+- **No result is not a pass:** with `fail-on-drop`, the step also fails if the tests wrote no report or one that cannot be read, or were all skipped or not found (for example because the API key is missing).
 
 It does not call a model or judge answers; your tests do that. If you want a fixed bar inside one run ("at least 8 of 10"), a plugin such as [sik-stochastic-tests](https://pypi.org/project/sik-stochastic-tests/) does that.
 

@@ -269,6 +269,15 @@ def test_fail_on_drop(tmp_path, remote):
     assert record(tmp_path, tmp_path / "missing.git", usual, 6, 1, **gate, **pr)[0].returncode == 1
 
 
+def test_a_report_that_was_cut_off_is_not_a_pass(tmp_path, remote):
+    (tmp_path / "1.xml").write_text('<testsuite><testcase name="a"/></testsuite>')
+    (tmp_path / "2.xml").write_text('<testsuite><testcase name="b"><failure/></testcase><testca')
+    proc, _ = record(tmp_path, remote, tmp_path / "*.xml", 1, 1, FS_FAIL_ON_DROP="true")
+    assert proc.returncode == 1 and "::error::flaplog: a JUnit file cannot be read" in proc.stdout
+    proc, summary = record(tmp_path, remote, tmp_path / "*.xml", 2, 1)
+    assert proc.returncode == 0 and "::warning::flaplog: a JUnit file cannot be read" in proc.stdout and "1 tests" in summary
+
+
 def test_jobs_with_the_same_label_keep_all_results(tmp_path, remote):
     green = tmp_path / "green.xml"
     green.write_text('<testsuite><testcase classname="m" name="other"/></testsuite>')

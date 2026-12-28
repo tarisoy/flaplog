@@ -66,10 +66,12 @@ case "${FS_RECORD:-auto}" in
      else record=true; fi ;;
 esac
 
+unread="${RUNNER_TEMP}/flaplog-unread.log"
 rm -f "$current"
 set -f  # split the patterns into words, but let flaplog expand them
 # shellcheck disable=SC2086
-if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run "$run" --env="${FS_ENV:-}"; then
+if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run "$run" --env="${FS_ENV:-}" 2> "$unread"; then
+  cat "$unread" >&2
   if [ "${FS_FAIL_ON_DROP:-false}" = "true" ]; then  # e.g. the test process crashed: not a pass
     echo "::error::flaplog: no JUnit files match '$FS_JUNIT', so pass rates cannot be compared"
     exit 1
@@ -78,6 +80,14 @@ if ! flaplog ingest $FS_JUNIT --history "$current" --commit "$GITHUB_SHA" --run 
   exit 0
 fi
 set +f
+cat "$unread" >&2
+if grep -q '^warning: ' "$unread"; then  # e.g. the test process died while it wrote the report: nobody knows what failed
+  if [ "${FS_FAIL_ON_DROP:-false}" = "true" ]; then
+    echo "::error::flaplog: a JUnit file cannot be read (see the log), so pass rates cannot be compared"
+    exit 1
+  fi
+  echo "::warning::flaplog: a JUnit file cannot be read (see the log), so its results are missing"
+fi
 
 fetch() {
   rm -rf "$work"
