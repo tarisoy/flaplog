@@ -49,7 +49,7 @@ def github(monkeypatch):
                 until = query.get("created", "<=9999").removeprefix("<=")
                 listed = [r for r in state["runs"] if r["created_at"] <= until][:1000]  # as GitHub does
                 payload = {"workflow_runs": listed[first:first + size]}
-            data = json.dumps(payload).encode()
+            data = json.dumps({"message": state["message"]} if "message" in state else payload).encode()
             self.send_response(state["hiccups"].pop() if state["hiccups"] else status)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
@@ -140,11 +140,16 @@ def test_nothing_found(github, capsys):
     assert "No completed GitHub Actions runs" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("status, hint", [(404, "private"), (403, "rate limit"), (401, "token is not valid")])
-def test_errors_say_what_to_do(github, capsys, status, hint):
-    github["status"] = status
-    assert main(["scan", "o/r"]) == 1
-    assert hint in capsys.readouterr().err
+@pytest.mark.parametrize("command", [["scan", "o/r"], ["backfill", "--repo", "o/r", "--branch", "main", "--out", "x"]])
+@pytest.mark.parametrize("status, message, hint", [
+    (404, "Not Found", "private"), (401, "Bad credentials", "the token is not valid"), (403, "API rate limit exceeded for 127.0.0.1.", "wait an hour")])
+def test_errors_say_what_to_do(github, capsys, command, status, message, hint):
+    github.update(status=status, message=message)
+    assert main(command) == 1
+    err = capsys.readouterr().err
+    assert message in err and hint in err
+    github["message"] = "Resource not accessible by integration"  # not every refusal is a rate limit
+    assert main(command) == 1 and "hour" not in capsys.readouterr().err
 
 
 def test_more_than_a_thousand_runs(github, capsys):

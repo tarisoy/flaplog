@@ -157,6 +157,19 @@ def _p(p):
     return f"{p:.3f}" if p >= 0.001 else "<0.001"
 
 
+def _api_error(e, token):
+    """What GitHub says went wrong, and what helps."""
+    said, status = str(e.reason), getattr(e, "code", None)
+    try:
+        said = json.loads(e.read())["message"]
+    except (AttributeError, KeyError, TypeError, ValueError):  # no answer, or not one of the API
+        pass
+    hint = {404: " (no such repository, or it is private: set FLAPLOG_TOKEN)", 401: " (the token is not valid)"}.get(status, "")
+    if status == 429 or (status == 403 and "rate limit" in said):
+        hint = " (wait an hour, use a smaller --max-runs" + ("" if token else ", or set FLAPLOG_TOKEN to any GitHub token") + ")"
+    return f"GitHub API error: {said}{hint}"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="flaplog", description="Find flaky tests in CI history.")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -237,11 +250,7 @@ def run(args):
             result = scanning.scan(api, args.repo, token,
                                    args.max_runs, args.branch, lambda text: print(f"{args.repo}: {text} ...", file=sys.stderr))
         except urllib.error.URLError as e:
-            status = getattr(e, "code", None)
-            hint = {404: " (no such repository, or it is private: set FLAPLOG_TOKEN)", 401: " (the token is not valid)"}.get(status, "")
-            if status in (403, 429):
-                hint = " (rate limit: wait an hour, use a smaller --max-runs" + ("" if token else ", or set FLAPLOG_TOKEN to any GitHub token") + ")"
-            print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}{hint}", file=sys.stderr)
+            print(f"{args.repo}: {_api_error(e, token)}", file=sys.stderr)
             return 1
         print(json.dumps(scanning.to_dict(result), indent=2) if args.format == "json" else scanning.markdown(result), end="")
         return 0
@@ -251,7 +260,7 @@ def run(args):
                 api, args.repo, token,
                 args.out, args.artifact, args.env, args.workflow, args.branch, args.max_runs)
         except urllib.error.URLError as e:  # listing runs failed: nothing to do
-            print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}", file=sys.stderr)
+            print(f"{args.repo}: {_api_error(e, token)}", file=sys.stderr)
             return 1
         for p in problems:
             warn(p)

@@ -106,7 +106,7 @@ Runs of the default branch are recorded (`push`, `schedule` and `workflow_dispat
 
 With `comment: "true"`, flaplog comments on a pull request as soon as a test fails, once per `env` and updated on every run, and separates **new failures** from **known flaky tests**:
 
-> 1 test(s) failed in this run: 1 known flaky, 0 other.
+> 1 test(s) failed in this run: 1 known flaky, 0 not known to be flaky.
 > Every failure is a known flaky test, so this pull request is probably not the cause. Re-run the failed job, or ask a maintainer to.
 >
 > | Test | Status | History |
@@ -120,7 +120,7 @@ Re-running a failed job is what turns a suspicion into proof: if the rerun of th
 ### What the permissions allow
 
 - **`contents: write` is not limited to the history branch.** It holds for the whole job: your tests, and everything they install, could push to any branch or tag that is not protected. Protect your default branch and your release tags, and set `persist-credentials: false` for `actions/checkout`; flaplog does not need the token that it leaves for later steps.
-- **On pull requests from forks the token can only read**, whatever the workflow asks for. flaplog cannot comment there; its report is in the job summary.
+- **On pull requests from forks the token can only read**, whatever the workflow asks for. flaplog cannot comment there; the text of the comment goes to the job summary.
 - **Do not use `pull_request_target` to get that comment.** It would run a stranger's code with a token that can write.
 
 ## Tests that call a language model
