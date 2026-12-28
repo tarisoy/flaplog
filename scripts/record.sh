@@ -20,6 +20,7 @@ if [ -z "$python" ]; then
   exit 1
 fi
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../src" && pwd)"
+<<<<<<< ours
 # -I: the user's checkout is the working folder, and a json.py or glob.py in it must not be imported
 py() { "$python" -I -c "import sys; sys.path.insert(0, sys.argv.pop(1)); $1" "$src" "${@:2}"; }
 flaplog() { py 'from flaplog.cli import main; sys.exit(main())' "$@"; }
@@ -27,6 +28,15 @@ flaplog() { py 'from flaplog.cli import main; sys.exit(main())' "$@"; }
 run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 label="${FS_ENV:-default}"
 safe_label=$(py 'from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
+=======
+# Not "python -m flaplog.cli": that looks for modules in the working directory first. The reports can come from the
+# artifact of a stranger's pull request, and a json.py next to them would run here, with the token.
+flaplog() { PYTHONPATH="$src" "$python" "$src/flaplog/cli.py" "$@"; }
+
+run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+label="${FS_ENV:-default}"
+safe_label=$(cd "$src" && "$python" -c 'import sys; from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
+>>>>>>> theirs
 remote="${FS_REMOTE:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}.git}"
 work="${RUNNER_TEMP}/flaplog-data"
 current="${RUNNER_TEMP}/flaplog-current.jsonl"
@@ -65,7 +75,8 @@ set +f
 fetch() {
   rm -rf "$work"
   local status=0
-  git ls-remote --exit-code "$remote" "refs/heads/$FS_BRANCH" >/dev/null || status=$?
+  # not in the working directory: a .git/config that came with the reports could send the token to another server
+  git -C "$RUNNER_TEMP" ls-remote --exit-code "$remote" "refs/heads/$FS_BRANCH" >/dev/null || status=$?
   if [ "$status" -eq 0 ]; then
     git clone --quiet --depth 1 --branch "$FS_BRANCH" "$remote" "$work" || return 1
   elif [ "$status" -eq 2 ]; then  # the branch does not exist yet

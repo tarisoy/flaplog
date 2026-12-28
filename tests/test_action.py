@@ -98,6 +98,21 @@ def test_runner_environment_does_not_leak_into_tests(tmp_path, remote, monkeypat
     assert branch_files(remote) == ["history/linux/9-1.jsonl"]
 
 
+@pytest.mark.parametrize("planted", ["json.py", ".git/config"])
+def test_what_lies_next_to_the_reports_is_not_used(tmp_path, remote, monkeypatch, planted):
+    # the workspace can be an unpacked artifact of a stranger's pull request, and this step has the token
+    workspace = tmp_path / "workspace"
+    subprocess.run(["git", "init", "--quiet", str(workspace)], check=True)
+    with open(workspace / planted, "a") as f:
+        f.write("raise SystemExit('planted')\n" if planted == "json.py" else
+                f'[url "{tmp_path}/stranger.git"]\n\tinsteadOf = {remote}\n')
+    monkeypatch.chdir(workspace)
+    for run in (1, 2):
+        proc, summary = record(tmp_path, remote, FIXTURE, run, 1)
+        assert proc.returncode == 0 and "3 tests" in summary, proc.stdout + proc.stderr
+    assert branch_files(remote) == ["history/linux/1-1.jsonl", "history/linux/2-1.jsonl"]
+
+
 def test_keep_runs_prunes_the_data_branch(tmp_path, remote):
     for run in (1, 2, 3):
         assert record(tmp_path, remote, FIXTURE, run, 1, FS_KEEP_RUNS="2")[0].returncode == 0
