@@ -70,6 +70,14 @@ def test_rerun_of_same_commit_reveals_flaky_test(tmp_path, remote):
     assert proc.returncode == 1  # fail-on-flaky
 
 
+def test_modules_in_the_checkout_are_not_imported(tmp_path, remote, monkeypatch):
+    (tmp_path / "glob.py").write_text("raise SystemExit('imported from the checkout')")
+    monkeypatch.chdir(tmp_path)
+    proc, _ = record(tmp_path, remote, FIXTURE, 1, 1)
+    assert proc.returncode == 0, proc.stderr
+    assert branch_files(remote) == ["history/linux/1-1.jsonl"]
+
+
 def test_parallel_matrix_jobs_both_land(tmp_path, remote):
     from concurrent.futures import ThreadPoolExecutor
     # first job creates the branch, then four jobs push at the same time
@@ -180,7 +188,7 @@ def test_comment_failure_is_only_a_warning(tmp_path, remote):
     proc, _ = record(tmp_path, remote, FIXTURE, 3, 1, GITHUB_EVENT_NAME="pull_request",
                      GITHUB_EVENT_PATH=str(event), GITHUB_API_URL="http://127.0.0.1:9", FS_COMMENT="true")
     assert proc.returncode == 0
-    assert "could not post the PR comment" in proc.stdout
+    assert "the comment is in the job summary" in proc.stdout
 
 
 def test_feature_branches_do_not_shape_the_history(tmp_path, remote):

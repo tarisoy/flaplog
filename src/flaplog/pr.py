@@ -12,7 +12,7 @@ MAX_ROWS = 50  # GitHub refuses comments over 65,536 characters
 
 def code(name):
     """A test name as code in a Markdown table cell. Names can hold | and ` (parametrised tests)."""
-    name = " ".join(name.split()).replace("|", "\\|")
+    name = cell(name)
     name = name if len(name) <= 200 else name[:199] + "…"
     if "`" not in name:
         return f"`{name}`"

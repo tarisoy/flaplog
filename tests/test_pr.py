@@ -127,3 +127,7 @@ def test_a_suspicion_is_not_called_probably_not_the_cause():
 
 def test_nothing_ran():
     assert "No test ran in this run." in explain_failures(HISTORY, [rec("solid", "pr", "skipped")])
+
+
+def test_fence_is_longer_than_the_longest_run_of_backticks():
+    assert pr.code("a`b```c") == "```` a`b```c ````"

@@ -2,20 +2,24 @@
 
 [![CI](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml/badge.svg)](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/tarisoy/flaplog/blob/main/LICENSE) ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 
-**A red build should mean that something is broken.** flaplog shows which tests and CI jobs fail by chance, with the evidence and with how sure it can be.
+**Find flaky tests and flaky CI jobs in GitHub Actions, with evidence you can check.** A red build should mean that something is broken.
 
-- **[`flaplog scan owner/repo`](#look-at-any-repository-now):** which CI jobs of any GitHub repository are unreliable. Nothing to set up.
-- **[The GitHub Action](#github-action):** which *tests* are flaky, and whether a pull request caused its own failures.
+```bash
+pip install flaplog
+flaplog scan owner/repo   # jobs of any repository that failed and then passed on the same commit
+```
+
+- **[`flaplog scan`](#look-at-any-repository-now):** which CI jobs are unreliable. Nothing to set up.
+- **[The GitHub Action](#github-action):** which *tests* are flaky, and whether a pull request caused its own failures. One step after your tests; the history stays on a branch of your repository.
 - **[`flaplog compare`](#tests-that-call-a-language-model):** did a test that is allowed to fail now fail more often? For language models and anything else random.
 
-No service, no account: the history lives in your own repository.
+No service, no account.
 
 > Status: early (0.3). The command line and the GitHub Action are tested; reports from real CI are very welcome. Plans: [ROADMAP.md](https://github.com/tarisoy/flaplog/blob/main/ROADMAP.md).
 
 ## Look at any repository now
 
 ```bash
-pip install flaplog
 flaplog scan owner/repo
 ```
 
@@ -111,7 +115,7 @@ With `comment: "true"`, flaplog comments on a pull request as soon as a test fai
 
 All inputs are described in [`action.yml`](https://github.com/tarisoy/flaplog/blob/main/action.yml). The action needs Python 3.10+ on the runner (GitHub's own runners have it) and installs nothing.
 
-Re-running a failed job is what turns a suspicion into proof: if the rerun of the same commit passes, the test is reported as proven flaky.
+Re-running a failed job is what turns a suspicion into proof: if the rerun of the same commit passes, the test is reported as proven flaky. Both attempts have to be recorded, so by default this works for runs of the default branch, not for re-runs on a pull request.
 
 ## Tests that call a language model
 
@@ -188,7 +192,9 @@ Any test runner that writes JUnit XML works (pytest `--junitxml`, Maven Surefire
 - `scan` cannot tell a flake from an outside cause that was fixed between the two attempts (a server that was down, for example).
 - The action, `scan` and `backfill` are for GitHub. The other commands work with any CI that writes JUnit XML.
 
-## Name
+## Similar tools
+
+[gh-flaky](https://github.com/jjohnvu/gh-flaky) and [gha-doctor](https://github.com/linnea-bakshi/gha-doctor) also find jobs that failed and then passed on the same commit, and [flakemap](https://github.com/anthonymerx/flakemap) reads JUnit files that you already have. flaplog puts the parts together: the history of single tests in your own repository, proof kept apart from suspicion, an interval with every rate, and a comment that says which failures on a pull request are known to be flaky.
 
 flaplog was called flakestat until 2026-12-20. It was renamed because an unrelated project already has [that name on PyPI](https://pypi.org/project/flakestat/).
 

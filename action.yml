@@ -1,5 +1,5 @@
 name: flaplog
-description: Record JUnit test results on every run and report flaky tests with statistical evidence
+description: Find flaky tests from JUnit results; history on a branch of your repository, no service
 branding:
   icon: activity
   color: orange

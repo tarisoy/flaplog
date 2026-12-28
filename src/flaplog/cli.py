@@ -105,8 +105,8 @@ def markdown(reports, history, show_all=False):
     return "\n".join(lines) + "\n"
 
 
-def compare_markdown(c, max_rows=MAX_ROWS):
-    lines = ["# flaplog pass rates", ""]
+def compare_markdown(c, max_rows=MAX_ROWS, heading="# flaplog pass rates"):
+    lines = [heading, ""]
     if not c.changes and not c.new:
         return "\n".join(lines + ["No test ran in this run."]) + "\n"
     if not c.changes:
@@ -225,10 +225,11 @@ def run(args):
         removed = prune(Path(args.directory), args.keep_runs)
         print(f"{args.directory}: removed {removed} old run file(s)")
         return 0
+    api = os.environ.get("GITHUB_API_URL", "https://api.github.com")
+    token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if args.command == "scan":
-        token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
         try:
-            result = scanning.scan(os.environ.get("GITHUB_API_URL", "https://api.github.com"), args.repo, token,
+            result = scanning.scan(api, args.repo, token,
                                    args.max_runs, args.branch, lambda text: print(f"{args.repo}: {text} ...", file=sys.stderr))
         except urllib.error.URLError as e:
             status = getattr(e, "code", None)
@@ -240,10 +241,9 @@ def run(args):
         print(json.dumps(scanning.to_dict(result), indent=2) if args.format == "json" else scanning.markdown(result), end="")
         return 0
     if args.command == "backfill":
-        token = os.environ.get("FLAPLOG_TOKEN") or os.environ.get("GITHUB_TOKEN")
         try:
             written, looked, problems = backfill(
-                os.environ.get("GITHUB_API_URL", "https://api.github.com"), args.repo, token,
+                api, args.repo, token,
                 args.out, args.artifact, args.env, args.workflow, args.branch, args.max_runs)
         except urllib.error.URLError as e:  # listing runs failed: nothing to do
             print(f"{args.repo}: GitHub API error: {getattr(e, 'reason', e)}", file=sys.stderr)
@@ -259,12 +259,12 @@ def run(args):
         rates = compare(history, current) if args.compare else None
         body = explain_failures(history, current, rates)
         if rates:
-            body += "\n" + compare_markdown(rates, MAX_COMMENT_ROWS).replace("# flaplog pass rates", "#### Pass rates")
+            body += "\n" + compare_markdown(rates, MAX_COMMENT_ROWS, "#### Pass rates")
         print(body, end="")
         if args.post:
             with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
                 number = json.load(f)["pull_request"]["number"]
-            upsert_comment(os.environ.get("GITHUB_API_URL", "https://api.github.com"),
+            upsert_comment(api,
                            os.environ["GITHUB_REPOSITORY"], number, os.environ["FLAPLOG_TOKEN"], body,
                            create=bool(failed_tests(current)))  # no comment on a PR that never failed
         return 0

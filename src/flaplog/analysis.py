@@ -32,10 +32,11 @@ TOGETHER = 5  # this many tests failing at once point to one shared cause, not t
 Z95 = 1.959963984540054
 
 
-def wilson(failures, n, z=Z95):
+def wilson(failures, n):
     """95% Wilson score interval for a binomial proportion; (0, 1) when n == 0."""
     if n == 0:
         return 0.0, 1.0
+    z = Z95
     p = failures / n
     denom = 1 + z * z / n
     centre = (p + z * z / (2 * n)) / denom

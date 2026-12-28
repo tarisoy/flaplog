@@ -20,11 +20,13 @@ if [ -z "$python" ]; then
   exit 1
 fi
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../src" && pwd)"
-flaplog() { PYTHONPATH="$src" "$python" -m flaplog.cli "$@"; }
+# -I: the user's checkout is the working folder, and a json.py or glob.py in it must not be imported
+py() { "$python" -I -c "import sys; sys.path.insert(0, sys.argv.pop(1)); $1" "$src" "${@:2}"; }
+flaplog() { py 'from flaplog.cli import main; sys.exit(main())' "$@"; }
 
 run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 label="${FS_ENV:-default}"
-safe_label=$(PYTHONPATH="$src" "$python" -c 'import sys; from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
+safe_label=$(py 'from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
 remote="${FS_REMOTE:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}.git}"
 work="${RUNNER_TEMP}/flaplog-data"
 current="${RUNNER_TEMP}/flaplog-current.jsonl"

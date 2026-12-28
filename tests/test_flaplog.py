@@ -254,3 +254,10 @@ def test_prune_counts_runs_not_files(tmp_path):
     for name in ("9-1", "10-1", "10-1-2", "11-1", "11-1-2"):
         (env / f"{name}.jsonl").write_text("")
     assert prune(tmp_path, 2) == 1 and not (env / "9-1.jsonl").exists()
+
+
+def test_one_unclear_failure_makes_the_total_a_lower_bound():
+    history = [rec("clear", "c1", "pass", run="1"), rec("clear", "c1", "fail", run="2"),
+               rec("murky", "c1", "pass", run="1"), rec("murky", "c1", "fail", run="2"), rec("murky", "c2", "fail", run="3"),
+               rec("murky", "c3", "fail", run="4"), rec("murky", "c4", "pass", run="5")]
+    assert "failed in at least **" in markdown(analyse(history), history)
