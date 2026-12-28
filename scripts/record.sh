@@ -49,12 +49,19 @@ if [ -n "${FS_TOKEN:-}" ]; then
   export GIT_CONFIG_VALUE_0
 fi
 
+# In workflow_run, issue_comment, pull_request_target, ... GitHub names the newest commit of the default branch, even if
+# the results are those of a stranger's pull request. They must not become proof about that commit.
+case "$event" in
+  push|pull_request|merge_group|schedule|workflow_dispatch) ;;
+  *) GITHUB_SHA="$event-$run" ;;
+esac
+
 case "${FS_RECORD:-auto}" in
   true) record=true ;;
   false) record=false ;;
   # Unmerged code should not shape the history: a test that is broken for a while on a feature
   # branch would look like a flake between two passes on main. Pull requests often cannot push anyway.
-  *) if [[ "$event" == pull_request* ]]; then record=false
+  *) if [[ "$event" == pull_request* ]] || [ "$GITHUB_SHA" = "$event-$run" ]; then record=false
      elif [ -n "${FS_DEFAULT_BRANCH:-}" ] && [ "${GITHUB_REF_NAME:-}" != "$FS_DEFAULT_BRANCH" ]; then record=false
      else record=true; fi ;;
 esac

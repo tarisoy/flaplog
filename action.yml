@@ -24,7 +24,7 @@ inputs:
     description: Like compare, and fail the step if a pass rate dropped or no results could be compared with the history
     default: "false"
   record:
-    description: '"auto" (record runs of the default branch), "true" (always) or "false"'
+    description: '"auto" (record push, schedule and workflow_dispatch runs of the default branch), "true" (always) or "false"'
     default: auto
   comment:
     description: On pull requests, if tests failed, post a comment saying which failures are known flaky (needs pull-requests write permission, which pull requests from forks usually do not get)

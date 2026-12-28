@@ -217,6 +217,18 @@ def test_feature_branches_do_not_shape_the_history(tmp_path, remote):
     assert branch_files(remote) == ["history/linux/2-1.jsonl", "history/linux/3-1.jsonl"]
 
 
+@pytest.mark.parametrize("event", ["workflow_run", "issue_comment", "pull_request_target"])
+def test_results_of_a_pull_request_are_no_proof_about_the_default_branch(tmp_path, remote, event):
+    # in these events GitHub names the default branch and its newest commit, whatever was tested
+    main = {"FS_DEFAULT_BRANCH": "main", "GITHUB_REF_NAME": "main"}
+    green = tmp_path / "green.xml"
+    green.write_text(GREEN)
+    assert record(tmp_path, remote, green, 1, 1, **main)[0].returncode == 0
+    proc, summary = record(tmp_path, remote, FIXTURE, 2, 1, GITHUB_EVENT_NAME=event, **main)
+    assert proc.returncode == 0 and "3 tests, 0 flaky" in summary, summary
+    assert branch_files(remote) == ["history/linux/1-1.jsonl"]
+
+
 def test_unreachable_history_is_not_an_empty_history(tmp_path):
     # before, a network error on a pull request made every known flaky test look like a new failure
     proc, summary = record(tmp_path, tmp_path / "missing.git", FIXTURE, 1, 1, GITHUB_EVENT_NAME="pull_request")
