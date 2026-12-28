@@ -189,7 +189,6 @@ def test_unreachable_api_is_a_clean_error(tmp_path, monkeypatch, capsys):
     assert "GitHub API error" in capsys.readouterr().err
 
 
-<<<<<<< ours
 def test_backfill_reads_every_page_of_runs_and_artifacts(monkeypatch):
     def answer(url, token):
         page = int(url.rsplit("page=", 1)[1])
@@ -200,7 +199,8 @@ def test_backfill_reads_every_page_of_runs_and_artifacts(monkeypatch):
     monkeypatch.setattr(backfill, "_json", answer)
     assert len(backfill.runs("api", "o/r", None, branch="main", max_runs=500)) == 101
     assert len(list(backfill._artifacts("api", "o/r", None, 1))) == 101
-=======
+
+
 @pytest.mark.parametrize("odd", ["password", "compression", "size", "download"])
 def test_an_odd_artifact_does_not_stop_the_others(github, tmp_path, monkeypatch, capsys, odd):
     class BreaksOff(bytes):
@@ -231,4 +231,3 @@ def test_names_in_an_archive_are_no_commands_to_github(github, tmp_path, monkeyp
     main(["backfill", "--repo", "o/r", "--out", str(tmp_path / "h")])
     err = capsys.readouterr().err
     assert "a ::error::b" in err and "\n::" not in err and "##[" not in err
->>>>>>> theirs

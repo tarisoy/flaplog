@@ -16,11 +16,7 @@ HIDDEN = re.compile(r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")  # termin
 
 def code(name):
     """A test name as code in a Markdown table cell. Names can hold | and ` (parametrised tests)."""
-<<<<<<< ours
-    name = cell(name)
-=======
     name = cell(name) or "(no name)"  # `` alone would open a code span that ends inside the next name
->>>>>>> theirs
     name = name if len(name) <= 200 else name[:199] + "…"
     if "`" not in name:
         return f"`{name}`"

@@ -20,23 +20,14 @@ if [ -z "$python" ]; then
   exit 1
 fi
 src="$(cd "$(dirname "${BASH_SOURCE[0]}")/../src" && pwd)"
-<<<<<<< ours
-# -I: the user's checkout is the working folder, and a json.py or glob.py in it must not be imported
+# -I: Python must not look for modules in the working directory. The reports can come from the artifact of a stranger's
+# pull request, and a json.py next to them would run here, with the token.
 py() { "$python" -I -c "import sys; sys.path.insert(0, sys.argv.pop(1)); $1" "$src" "${@:2}"; }
 flaplog() { py 'from flaplog.cli import main; sys.exit(main())' "$@"; }
 
 run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
 label="${FS_ENV:-default}"
 safe_label=$(py 'from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
-=======
-# Not "python -m flaplog.cli": that looks for modules in the working directory first. The reports can come from the
-# artifact of a stranger's pull request, and a json.py next to them would run here, with the token.
-flaplog() { PYTHONPATH="$src" "$python" "$src/flaplog/cli.py" "$@"; }
-
-run="${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-label="${FS_ENV:-default}"
-safe_label=$(cd "$src" && "$python" -c 'import sys; from flaplog.backfill import safe; sys.stdout.write(safe(sys.argv[1]))' "$label")
->>>>>>> theirs
 remote="${FS_REMOTE:-${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY}.git}"
 work="${RUNNER_TEMP}/flaplog-data"
 current="${RUNNER_TEMP}/flaplog-current.jsonl"
@@ -184,12 +175,8 @@ if [ "${FS_COMMENT:-false}" = "true" ] && [[ "$event" == pull_request* ]]; then
   # shellcheck disable=SC2086
   if ! FLAPLOG_TOKEN="${FS_TOKEN:-}" flaplog pr-comment --history "$work/history" --current "$current" --post $comment_compare \
       > "${RUNNER_TEMP}/flaplog-comment.md"; then
-<<<<<<< ours
     echo "::warning::flaplog: the comment is in the job summary, because it could not be posted (it needs pull-requests: write, which pull requests from forks do not get)"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "${RUNNER_TEMP}/flaplog-comment.md" >> "$GITHUB_STEP_SUMMARY"; fi
-=======
-    echo "::warning::flaplog: could not post the PR comment (needs pull-requests: write, which pull requests from forks never get)"
->>>>>>> theirs
   fi
 fi
 

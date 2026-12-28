@@ -27,8 +27,8 @@ def test_an_outage_does_not_excuse_a_later_failure():
     history = [rec(f"t{t}", f"c{c}", "fail" if c == 3 else "pass", f"{c}-1") for c in range(50) for t in range(20)]
     history += [rec(f"t{t}", "c3", "pass", "3-2") for t in range(20)]  # run again: everything passes
     body = explain_failures(history, [rec(f"t{t}", "pr", "fail" if t < 6 else "pass") for t in range(20)])
-    assert "6 test(s) failed in this run: 0 known flaky, 6 other." in body and "probably not the cause" not in body
-    assert "20 known flaky, 0 other." in explain_failures(history, [rec(f"t{t}", "pr", "fail") for t in range(20)])  # the outage again
+    assert "6 test(s) failed in this run: 0 known flaky, 6 not known to be flaky." in body and "probably not the cause" not in body
+    assert "20 known flaky, 0 not known to be flaky." in explain_failures(history, [rec(f"t{t}", "pr", "fail") for t in range(20)])  # the outage again
 
 
 def test_new_failures_are_called_out_first():
@@ -139,10 +139,10 @@ def test_nothing_ran():
     assert "No test ran in this run." in explain_failures(HISTORY, [rec("solid", "pr", "skipped")])
 
 
-<<<<<<< ours
 def test_fence_is_longer_than_the_longest_run_of_backticks():
-    assert pr.code("a`b```c") == "```` a`b```c ````"
-=======
+    assert code("a`b```c") == "```` a`b```c ````"
+
+
 def test_a_test_without_a_name_does_not_open_the_code_of_the_next():
     names = ["known", "", "` ![x](https://e.example/x.png) @someone"]
     report = compare_markdown(compare([rec("known", "c1", "pass")], [rec(n, "pr", "fail", "2") for n in names]))
@@ -151,4 +151,3 @@ def test_a_test_without_a_name_does_not_open_the_code_of_the_next():
 
 def test_names_do_not_reach_the_terminal_as_commands():
     assert code("a\x1b[2J\u202eb|c") == "`a[2Jb\\|c`"
->>>>>>> theirs

@@ -102,13 +102,9 @@ steps:
       # fail-on-drop: "true"           # for tests that call a language model, see below
 ```
 
-<<<<<<< ours
-Runs of the default branch are recorded. On pull requests and other branches the history is only read: forks cannot push, and unmerged code should not shape it (`record: "true"` records anyway).
+Runs of the default branch are recorded (`push`, `schedule` and `workflow_dispatch`). On pull requests and other branches the history is only read: forks cannot push, and unmerged code should not shape it (`record: "true"` records anyway). The same goes for events such as `workflow_run`, which belong to the default branch even when the results are a pull request's.
 
-With `comment: "true"`, flaplog comments on a pull request as soon as a test fails, once per `env` and updated on every run, and separates **new failures** from **known flaky tests**. GitHub gives pull requests from forks a read-only token; there the same text goes to the job summary:
-=======
-Runs of the default branch are recorded (`push`, `schedule` and `workflow_dispatch`). On pull requests and other branches nothing is pushed (fork PRs can't, and unmerged code should not shape the history; set `record: "true"` to record anyway), nor in events such as `workflow_run`, which belong to the default branch even when the results are a pull request's; the history is only read, and with `comment: "true"` flaplog posts a comment as soon as a test fails, one for each `env` and updated on every run, that separates **new failures** from **known flaky tests**:
->>>>>>> theirs
+With `comment: "true"`, flaplog comments on a pull request as soon as a test fails, once per `env` and updated on every run, and separates **new failures** from **known flaky tests**:
 
 > 1 test(s) failed in this run: 1 known flaky, 0 other.
 > Every failure is a known flaky test, so this pull request is probably not the cause. Re-run the failed job, or ask a maintainer to.
