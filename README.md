@@ -1,8 +1,8 @@
 # flaplog
 
-[![CI](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml/badge.svg)](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/tarisoy/flaplog/blob/main/LICENSE) ![Python 3.10–3.13](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
+[![CI](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml/badge.svg)](https://github.com/tarisoy/flaplog/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/tarisoy/flaplog/blob/main/LICENSE) ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 
-**A red build should mean that something is broken.** flaplog tells you which failures come from the code and which come from luck, with evidence you can check and intervals that admit how little two runs prove.
+**A red build should mean that something is broken.** flaplog shows which tests and CI jobs fail by chance, with the evidence and with how sure it can be.
 
 - **[`flaplog scan owner/repo`](#look-at-any-repository-now):** which CI jobs of any GitHub repository are unreliable. Nothing to set up.
 - **[The GitHub Action](#github-action):** which *tests* are flaky, and whether a pull request caused its own failures.
@@ -10,11 +10,12 @@
 
 No service, no account: the history lives in your own repository.
 
-> Status: early development (0.2). CLI and GitHub Action work and are tested. Feedback and real-world CI data are very welcome. See [docs/PROGRESS.md](https://github.com/tarisoy/flaplog/blob/main/docs/PROGRESS.md), and [ROADMAP.md](https://github.com/tarisoy/flaplog/blob/main/ROADMAP.md) for where this is going.
+> Status: early (0.3). The command line and the GitHub Action are tested; reports from real CI are very welcome. Plans: [ROADMAP.md](https://github.com/tarisoy/flaplog/blob/main/ROADMAP.md).
 
 ## Look at any repository now
 
 ```bash
+pip install flaplog
 flaplog scan owner/repo
 ```
 
@@ -27,7 +28,7 @@ Tried on a large JavaScript project in December 2026: 6,000 runs from 5 days, re
 > | Linux tests | 17 of 209 | 5.1%–12.6% | 1 h 17 min | `Set up job` (22×); `Test` |
 > | Coverage | 16 of 179 | 5.6%–14.0% | 35 min | `Set up job` (20×) |
 
-The failing step is the news: most of these runs broke before any test had started, so fixing tests would not have helped.
+Look at the failing step: most of these runs broke before any test had started, so fixing tests would not have helped.
 
 It is a lower bound: failures that nobody re-ran are not visible. Jobs that only report that others failed ("all checks passed?") are left out. Public repositories need no token, but GitHub allows only 60 requests an hour without one; set `FLAPLOG_TOKEN` to any token for more (`--max-runs 10000` takes about 100 requests, plus one per run that was run again).
 
@@ -90,21 +91,23 @@ steps:
     if: always()                       # record failures too
     with:
       junit: reports/*.xml
-      env: ${{ matrix.os }}-py${{ matrix.python-version }}
+      env: ${{ matrix.os }}-py${{ matrix.python-version }}   # for a matrix; otherwise leave out
       comment: "true"                  # on PRs: say which failures are known flaky
       # keep-runs: "1000"              # per environment; older runs are deleted
       # fail-on-flaky: "true"
       # fail-on-drop: "true"           # for tests that call a language model, see below
 ```
 
-Runs of the default branch are recorded. On pull requests and other branches nothing is pushed (fork PRs can't, and unmerged code should not shape the history; set `record: "true"` to record anyway); the history is only read, and with `comment: "true"` flaplog posts a comment as soon as a test fails, one for each `env` and updated on every run, that separates **new failures** from **known flaky tests**:
+Runs of the default branch are recorded. On pull requests and other branches the history is only read: forks cannot push, and unmerged code should not shape it (`record: "true"` records anyway).
+
+With `comment: "true"`, flaplog comments on a pull request as soon as a test fails, once per `env` and updated on every run, and separates **new failures** from **known flaky tests**. GitHub gives pull requests from forks a read-only token; there the same text goes to the job summary:
 
 > 1 test(s) failed in this run: 1 known flaky, 0 other.
-> Every failure is a known flaky test, so this PR is probably not the cause. Re-run the job.
+> Every failure is a known flaky test, so this pull request is probably not the cause. Re-run the failed job, or ask a maintainer to.
 >
 > | Test | Status | History |
 > |---|---|---|
-> | `tests.test_api::test_timeout` | known flaky (proven) | fails 33% of runs (95% CI 6%–79%) on code where it can pass |
+> | `tests.test_api::test_timeout` | known flaky (proven) | fails by chance in 33% of runs (95% CI 6%–79%) |
 
 All inputs are described in [`action.yml`](https://github.com/tarisoy/flaplog/blob/main/action.yml). The action needs Python 3.10+ on the runner (GitHub's own runners have it) and installs nothing.
 
@@ -127,7 +130,7 @@ A test that asks a model a question will not pass every time, so "failed" says l
 
 > This run against the 3 earlier runs: **the pass rate dropped**.
 >
-> | Test | Before | Now | Change in points (95% CI) | p | |
+> | Test | Passed before | Passed now | Change in points (95% CI) | p | |
 > |---|---:|---:|---:|---:|---|
 > | **all 2 tests** | 92.0% | 66.0% | -26 (-40 to -13) | <0.001 | **dropped** |
 > | `test_bot::test_answer[opening-hours]` [my-model] | 68/75 (91%) | 12/25 (48%) | -43 (-61 to -22) | <0.001 | **dropped** |
@@ -159,6 +162,7 @@ flaplog analyze history.jsonl              # Markdown table
 flaplog analyze history.jsonl --format json
 flaplog analyze history.jsonl --fail-on-flaky   # exit 1 if any test is proven flaky and still is
 flaplog compare --history history/ --current this-run.jsonl --fail-on-drop   # pass rates, see above
+# this-run.jsonl: `flaplog ingest` of this run only, into a new file
 flaplog prune history/ --keep-runs 1000         # keep the newest runs per environment folder
 
 # start with data: read JUnit XML artifacts from past GitHub Actions runs
@@ -171,7 +175,7 @@ Any test runner that writes JUnit XML works (pytest `--junitxml`, Maven Surefire
 
 ## Known limits
 
-- `scan` has been tried on fourteen large projects. In December 2026 we checked by hand the top finding of the five with the most flakes: all five jobs really failed and then passed on the same commit, but only two findings pointed to something the project could fix (a test that times out, a download that GitHub refused). The other three were machines that went away and a package server that did not answer. The action and the reports on single tests have been tried on this repository's own CI and on simulated data only.
+- `scan` has been tried on fourteen large projects. We checked by hand the top finding of the five with the most flakes (December 2026): all five were real, but only two pointed to something the project could fix; the others were lost machines and an unanswering package server. The action and the test reports have only been tried on this repository's CI and on simulated data.
 - `analyze` holds the whole history in memory: a million results (500 runs of 2,000 tests) take about 10 seconds and 1 GB. For larger test suites set `keep-runs` lower.
 - Tests that a report does not tell apart count as one. The reporter of Node.js, for example, writes no group or file names into the test's name.
 - A test that passes and then fails for good on the same commit (a server went away, a certificate ran out) is reported as proven flaky: the commit is not the reason, but it may not be the test either.
@@ -184,16 +188,9 @@ Any test runner that writes JUnit XML works (pytest `--junitxml`, Maven Surefire
 - `scan` cannot tell a flake from an outside cause that was fixed between the two attempts (a server that was down, for example).
 - The action, `scan` and `backfill` are for GitHub. The other commands work with any CI that writes JUnit XML.
 
-## Name and similar tools
+## Name
 
-This project was called **flakestat** until 2026-12-20. It was renamed because an unrelated
-project already uses that name on PyPI ([flakestat](https://pypi.org/project/flakestat/), a CLI that
-reruns suites locally and scores pass/fail transitions).
-
-Many tools rank tests by how often they flip. What flaplog adds is aimed at maintainers on GitHub:
-the history lives in your own repository (a data branch, no service), verdicts separate
-same-commit **proof** from suspicion, every rate comes with an interval, and pull requests get
-a comment that says which failures are already known to be flaky.
+flaplog was called flakestat until 2026-12-20. It was renamed because an unrelated project already has [that name on PyPI](https://pypi.org/project/flakestat/).
 
 ## Contributing
 

@@ -5,6 +5,7 @@ import sys
 
 import pytest
 
+from flaplog.pr import explain_failures
 from flaplog.analysis import analyse
 from flaplog.cli import main
 from flaplog.compare import _overall, compare, drop_p
@@ -196,3 +197,12 @@ def test_no_test_ran(tmp_path, capsys):
     assert "No test ran in this run." in capsys.readouterr().out
     with pytest.raises(SystemExit):
         main(["compare", "--history", hist, "--current", now, "--last", "0"])
+
+
+def test_comment_does_not_call_a_steady_repeated_test_a_new_failure():
+    def rows(run, failed):
+        return [{"test": "t", "commit": run, "run": run, "env": "", "sample": i, "outcome": "fail" if i < failed else "pass"}
+                for i in range(25)]
+    history, current = rows("a", 0), rows("b", 1)
+    body = explain_failures(history, current, compare(history, current))
+    assert "new failure" not in body and "failed 1 of 25 tries" in body

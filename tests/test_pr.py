@@ -16,16 +16,16 @@ HISTORY = [
 def test_only_known_flaky_failures():
     body = explain_failures(HISTORY, [rec("flaky", "pr", "fail"), rec("solid", "pr", "pass")])
     assert body.startswith("<!-- flaplog -->\n### flaplog\n")
-    assert "1 test(s) failed in this run: 1 known flaky, 0 other." in body
+    assert "1 test(s) failed in this run: 1 known flaky, 0 not known to be flaky." in body
     assert "probably not the cause" in body
-    assert "| `flaky` | known flaky (proven) | fails 33% of runs (95% CI 6%–79%)" in body
+    assert "| `flaky` | known flaky (proven) | fails by chance in 33% of runs (95% CI 6%–79%)" in body
 
 
 def test_new_failures_are_called_out_first():
     current = [rec("flaky", "pr", "fail"), rec("solid", "pr", "fail"), rec("brand_new", "pr", "fail"),
                rec("broken", "pr", "fail")]
     body = explain_failures(HISTORY, current)
-    assert "4 test(s) failed in this run: 1 known flaky, 3 other." in body
+    assert "4 test(s) failed in this run: 1 known flaky, 3 not known to be flaky." in body
     assert "probably not the cause" not in body
     rows = [line for line in body.splitlines() if line.startswith("| `")]
     assert [r.split("`")[1] for r in rows] == ["brand_new", "broken", "solid", "flaky"]

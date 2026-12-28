@@ -47,10 +47,11 @@ def failed_tests(current):
     return sorted({(test, env) for (test, env, _), (_, outcome) in ended.items() if outcome == "fail"})
 
 
-def explain_failures(history, current, dropped=False):
+def explain_failures(history, current, rates=None):
     """Markdown telling reviewers which of this run's failures are known flaky tests.
 
-    dropped: tests fail more often than before, so a known flaky failure may still come from the PR.
+    rates: the result of compare(). If pass rates dropped, a known flaky failure may still come from the PR;
+    a repeated test that did not drop must not be called a new failure.
     """
     envs = sorted({rec.get("env", "") for rec in current})
     # a test that flakes on Linux may be solid on Windows
@@ -63,6 +64,9 @@ def explain_failures(history, current, dropped=False):
         return "\n".join(lines + ["All tests passed in this run." if ran else "No test ran in this run."]) + "\n"
 
     flaky, new, proven = [], [], True
+    dropped = bool(rates and rates.any_drop)
+    # repeated tests that compare() does not call worse: (test, env) -> (failures, tries)
+    steady = {(c.test, c.env): c.now for c in rates.changes if c.now[1] > 1 and not c.dropped} if rates else {}
     for test, env in failed:
         r, name = known.get((test, env)), code(test) + (f" [{cell(env)}]" if len(envs) > 1 else "")
         if r and r.verdict in FLAKY:
@@ -70,25 +74,33 @@ def explain_failures(history, current, dropped=False):
             proven = proven and r.verdict == "proven_flaky"
             rate = f"at least {r.flake_rate:.0%} of runs" if r.unclear_failures else f"{r.flake_rate:.0%} of runs (95% CI {lo:.0%}–{hi:.0%})"
             flaky.append(f"| {name} | known flaky ({'proven' if r.verdict == 'proven_flaky' else 'suspected'}) "
-                         f"| fails {rate} on code where it can pass |")
+                         f"| fails by chance in {rate} |")
         elif r and r.verdict == "failing":
             new.append(f"| {name} | already failing before this PR | {cell(r.evidence[0])} |")
         elif r and r.verdict in ("recovered", "gone"):
             new.append(f"| {name} | **new failure** | {cell(r.evidence[0])} |")
+        elif (test, env) in steady:
+            f, n = steady[test, env]
+            new.append(f"| {name} | no clear drop | failed {f} of {n} tries; see pass rates |")
         elif r:
             new.append(f"| {name} | **new failure** | {'passed in all' if not r.failures else 'passing again after failing in some of'} "
                        f"{r.runs} recorded runs |")
         else:
             new.append(f"| {name} | **new failure** | no history (new test?) |")
 
-    lines.append(f"{len(failed)} test(s) failed in this run: {len(flaky)} known flaky, {len(failed) - len(flaky)} other.")
+    lines.append(f"{len(failed)} test(s) failed in this run: {len(flaky)} known flaky, {len(failed) - len(flaky)} not known to be flaky.")
     if flaky and not new and not dropped:
-        lines.append("Every failure is a known flaky test, so this PR is probably not the cause. Re-run the job." if proven else
-                     "Every failure is a test that seems to be flaky, so this PR may not be the cause. Re-run the job to find out.")
+        lines.append("Every failure is a known flaky test, so this pull request is probably not the cause. "
+                     "Re-run the failed job, or ask a maintainer to." if proven else
+                     "Every failure is a test that seems to be flaky, so this pull request may not be the cause. "
+                     "To find out, re-run the failed job, or ask a maintainer to.")
+    elif any("**new failure**" in row for row in new):
+        lines.append("Check the rows marked **new failure** first: flaplog has no sign that they happen by chance.")
     rows = new + flaky
     lines += ["", "| Test | Status | History |", "|---|---|---|"] + rows[:MAX_ROWS]
     if len(rows) > MAX_ROWS:
         lines += ["", f"… and {len(rows) - MAX_ROWS} more."]
+    lines += ["", "<sub>[flaplog](https://github.com/tarisoy/flaplog) compares failing tests with their results in earlier CI runs.</sub>"]
     return "\n".join(lines) + "\n"
 
 

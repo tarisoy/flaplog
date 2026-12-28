@@ -256,4 +256,15 @@ def test_flaky_tests_fail_the_step_with_a_reason(tmp_path, remote):
     green.write_text(FIXTURE.read_text().replace('<failure message="TimeoutError">network timed out</failure>', ""))
     record(tmp_path, remote, FIXTURE, 100, 1)
     proc, _ = record(tmp_path, remote, green, 100, 2, fail="true")
-    assert proc.returncode == 1 and "::error::flaplog: there are flaky tests" in proc.stdout
+    assert proc.returncode == 1 and "::error::flaplog: at least one test is proven flaky" in proc.stdout
+
+
+def test_comment_that_cannot_be_posted_goes_to_the_summary(tmp_path, remote):
+    """A pull request from a fork has a read-only token."""
+    assert record(tmp_path, remote, FIXTURE, 1, 1)[0].returncode == 0
+    event = tmp_path / "event.json"
+    event.write_text('{"pull_request": {"number": 1}}')
+    proc, summary = record(tmp_path, remote, FIXTURE, 2, 1, GITHUB_EVENT_NAME="pull_request", FS_COMMENT="true",
+                           GITHUB_EVENT_PATH=str(event), GITHUB_API_URL="http://127.0.0.1:9", NO_PROXY="127.0.0.1")
+    assert proc.returncode == 0, proc.stderr
+    assert "test(s) failed in this run" in summary

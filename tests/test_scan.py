@@ -1,11 +1,13 @@
 import json
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 
 from flaplog.cli import main
+from flaplog import scan as scanning
 from flaplog.scan import flakes
 
 
@@ -73,7 +75,7 @@ def test_scan(github, capsys):
     out = capsys.readouterr().out
     assert "105 completed runs from" in out and "3 of them were run again" in out
     assert "In **1 run(s)** (1.0%" in out
-    assert "ran for **20 min**; from the first failure to the pass took 3 h 0 min" in out
+    assert "ran for **20 min**; the pass came 3 h 0 min after the first failure" in out
     row, = [line for line in out.splitlines() if line.startswith("| `")]
     # the cancelled run could not show a flake, so it is not counted
     assert row.startswith(r"| `CI / test \| linux` | 1 of 104 | 0.2%–5.2% | 20 min | `pytest` (2×) | [log](https://github.com/o/r/job/test | linux-2)")
@@ -170,3 +172,15 @@ def test_two_jobs_with_one_name_prove_nothing():
     # only another job was run again in attempt 2, so GitHub repeats the old result: one failure, not two
     (failed, _), = flakes([job("a", 1, "failure", 1), job("a", 2, "failure", 1), job("a", 3, "success", 2)])
     assert len(failed) == 1
+
+
+def test_rate_limit_keeps_what_was_read(monkeypatch):
+    def answer(api, repo, token, run_id):
+        if run_id == 1:
+            return [job("t", 1, "failure", 1), job("t", 2, "success", 2)]
+        raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
+    monkeypatch.setattr(scanning, "_jobs", answer)
+    monkeypatch.setattr(scanning, "_runs", lambda *a: [run(1, 2), run(2, 2), run(3, 2)])
+    result = scanning.scan("api", "o/r", None)
+    assert (result.flaked, result.unread, result.limited) == (1, 2, True)
+    assert "rate limit reached" in scanning.markdown(result)

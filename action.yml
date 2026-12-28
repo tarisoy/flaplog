@@ -27,7 +27,7 @@ inputs:
     description: '"auto" (record runs of the default branch), "true" (always) or "false"'
     default: auto
   comment:
-    description: On pull requests, if tests failed, post a comment saying which failures are known flaky (needs pull-requests write permission)
+    description: On pull requests, if tests failed, post a comment saying which failures are known flaky (needs pull-requests write permission, which pull requests from forks usually do not get)
     default: "false"
   keep-runs:
     description: Runs to keep per environment on the data branch; older ones are deleted ("0" keeps everything)
