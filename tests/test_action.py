@@ -278,6 +278,12 @@ def test_a_report_that_was_cut_off_is_not_a_pass(tmp_path, remote):
     assert proc.returncode == 0 and "::warning::flaplog: a JUnit file cannot be read" in proc.stdout and "1 tests" in summary
 
 
+@pytest.mark.parametrize("name, value", [("FS_FAIL_ON_DROP", "yes"), ("FS_RECORD", "no")])
+def test_yes_is_not_taken_for_no(tmp_path, remote, name, value):
+    proc, _ = record(tmp_path, remote, FIXTURE, 1, 1, **{name: value})
+    assert proc.returncode == 1 and f"is '{value}'; write true or false" in proc.stdout
+
+
 def test_jobs_with_the_same_label_keep_all_results(tmp_path, remote):
     green = tmp_path / "green.xml"
     green.write_text('<testsuite><testcase classname="m" name="other"/></testsuite>')

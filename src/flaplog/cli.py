@@ -26,6 +26,21 @@ def _natural(path):
     return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", path.name)]
 
 
+def expand(pattern):
+    """Like glob.glob(recursive=True), but ** enters every folder once: links between the packages of a monorepo make circles."""
+    stars = re.search(r"(?:^|(?<=[\\/]))\*\*[\\/]", pattern)
+    if not stars:
+        return glob.glob(pattern, recursive=True)
+    found, seen = [], set()
+    for start in glob.glob(pattern[:stars.start()]) if stars.start() else ["."]:
+        for folder, folders, _ in os.walk(start, followlinks=True):
+            new = os.path.realpath(folder) not in seen
+            seen.add(os.path.realpath(folder))
+            folders[:] = [f for f in folders if new and not f.startswith(".")]  # hidden folders: as glob does
+            found += expand(os.path.join(glob.escape(folder), pattern[stars.end():])) if new else []
+    return found
+
+
 def prune(directory, keep_runs):
     """Delete all but the files of the newest keep_runs runs in each environment folder; return how many were deleted."""
     if keep_runs < 1:
@@ -70,7 +85,7 @@ def warn(text):
 def ingest(patterns, out, commit, run, env):
     """Append the results in all matching reports to the open file `out`; return (results, files read)."""
     results = read = 0
-    paths = [p for pattern in patterns for p in ([pattern] if os.path.exists(pattern) else sorted(glob.glob(pattern, recursive=True)))]
+    paths = [p for pattern in patterns for p in ([pattern] if os.path.exists(pattern) else sorted(expand(pattern)))]
     for path in {os.path.realpath(p): p for p in paths}.values():  # patterns can overlap
         try:
             records = list(read_junit(path, commit, run, env))

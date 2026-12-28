@@ -7,6 +7,15 @@
 # Keep to bash 3.2 (macOS runners): no globstar, no expansion of empty arrays.
 set -euo pipefail
 
+# "yes" would be taken for no, and nobody would notice that the gate is not there
+for input in FS_FAIL_ON_FLAKY FS_COMPARE FS_FAIL_ON_DROP FS_COMMENT FS_RECORD; do
+  case "$input=${!input:-}" in
+    *=|*=true|*=false|FS_RECORD=auto) ;;
+    *) echo "::error::flaplog: input $(echo "${input#FS_}" | tr 'A-Z_' 'a-z-') is '${!input}'; write true or false"
+       exit 1 ;;
+  esac
+done
+
 # flaplog needs nothing but Python, so run it from the action's own files instead of installing it
 python=""
 for candidate in python3 python; do  # on Windows, python3 can be a stub that only opens the store
