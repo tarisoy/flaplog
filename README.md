@@ -121,6 +121,12 @@ All inputs are described in [`action.yml`](https://github.com/tarisoy/flaplog/bl
 
 Re-running a failed job is what turns a suspicion into proof: if the rerun of the same commit passes, the test is reported as proven flaky. Both attempts have to be recorded, so by default this works for runs of the default branch, not for re-runs on a pull request.
 
+### What the permissions allow
+
+- **`contents: write` is not limited to the history branch.** It holds for the whole job: your tests, and everything they install, could push to any branch or tag that is not protected. Protect your default branch and your release tags, and set `persist-credentials: false` for `actions/checkout`; flaplog does not need the token that it leaves for later steps.
+- **On pull requests from forks the token can only read**, whatever the workflow asks for. flaplog cannot comment there; its report is in the job summary.
+- **Do not use `pull_request_target` to get that comment.** It would run a stranger's code with a token that can write.
+
 ## Tests that call a language model
 
 A test that asks a model a question will not pass every time, so "failed" says little. The useful question is whether it fails **more often than before** — after you changed the prompt, the model or the code. `flaplog compare` answers that from the history it already keeps:

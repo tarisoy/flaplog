@@ -184,8 +184,12 @@ if [ "${FS_COMMENT:-false}" = "true" ] && [[ "$event" == pull_request* ]]; then
   # shellcheck disable=SC2086
   if ! FLAPLOG_TOKEN="${FS_TOKEN:-}" flaplog pr-comment --history "$work/history" --current "$current" --post $comment_compare \
       > "${RUNNER_TEMP}/flaplog-comment.md"; then
+<<<<<<< ours
     echo "::warning::flaplog: the comment is in the job summary, because it could not be posted (it needs pull-requests: write, which pull requests from forks do not get)"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then cat "${RUNNER_TEMP}/flaplog-comment.md" >> "$GITHUB_STEP_SUMMARY"; fi
+=======
+    echo "::warning::flaplog: could not post the PR comment (needs pull-requests: write, which pull requests from forks never get)"
+>>>>>>> theirs
   fi
 fi
 
